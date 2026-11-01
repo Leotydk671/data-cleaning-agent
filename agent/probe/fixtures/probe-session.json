@@ -1,0 +1,48 @@
+{
+  "pi_version": "1.4.0",
+  "node_version": "v22.23.4",
+  "expected": [
+    "ask_user",
+    "commit_plan",
+    "detect",
+    "inspect",
+    "profile",
+    "propose_plan",
+    "verify"
+  ],
+  "active": [
+    "ask_user",
+    "commit_plan",
+    "detect",
+    "inspect",
+    "profile",
+    "propose_plan",
+    "verify"
+  ],
+  "callable": [
+    "ask_user",
+    "commit_plan",
+    "detect",
+    "inspect",
+    "profile",
+    "propose_plan",
+    "verify"
+  ],
+  "all_registered": [
+    "ask_user",
+    "commit_plan",
+    "detect",
+    "inspect",
+    "profile",
+    "propose_plan",
+    "verify"
+  ],
+  "builtin_visible": [],
+  "builtin_active": [],
+  "bash_definition_present": false,
+  "checks": {
+    "active_equals_expected": true,
+    "callable_equals_expected": true,
+    "no_builtin_callable": true
+  }
+}

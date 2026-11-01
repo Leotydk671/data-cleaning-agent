@@ -1,0 +1,2 @@
+{"url":"/v1/chat/completions","at":"2026-11-01T08:46:44.514Z","model":"mock-1","message_roles":["system","user"],"tool_names":["inspect","profile","detect","propose_plan","commit_plan","verify","ask_user"],"stream":true}
+{"url":"/v1/chat/completions","at":"2026-11-01T08:46:44.533Z","model":"mock-1","message_roles":["system","user","assistant","tool"],"tool_names":["inspect","profile","detect","propose_plan","commit_plan","verify","ask_user"],"stream":true}

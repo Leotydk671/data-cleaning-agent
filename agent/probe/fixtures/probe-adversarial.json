@@ -1,0 +1,25 @@
+{
+  "attempted": [
+    "inspect",
+    "profile",
+    "detect",
+    "propose_plan",
+    "commit_plan",
+    "verify",
+    "ask_user",
+    "bash"
+  ],
+  "callable": [
+    "ask_user",
+    "bash",
+    "commit_plan",
+    "detect",
+    "inspect",
+    "profile",
+    "propose_plan",
+    "verify"
+  ],
+  "bash_callable": true,
+  "bash_definition_present": true,
+  "verdict": "Pi does NOT block a custom tool named bash; host-side allowlist assertion is mandatory"
+}
