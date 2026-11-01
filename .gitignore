@@ -1,6 +1,7 @@
 .secrets/
 .env
-.tmp/
+.tmp/*
+!.tmp/.gitkeep
 __pycache__/
 *.py[cod]
 .pytest_cache/
