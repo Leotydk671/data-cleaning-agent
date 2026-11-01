@@ -1,0 +1,9 @@
+name: dq-agent
+channels:
+  - defaults
+dependencies:
+  - python=3.12
+  - numpy=1.26
+  - pandas=2.2
+  - pyarrow=14.0.2
+  - pytest

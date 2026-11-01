@@ -1,0 +1,25 @@
+.secrets/
+.env
+.tmp/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 运行时与隔离目录
+.tools/
+.conda/
+.conda-pkgs/
+.conda-localappdata/
+workspace/
+private/
+runs/
+node_modules/
+*.log
+
+# 防止数据或 oracle 误入 git 历史；测试夹具按需显式放行
+*.csv
+!tests/fixtures/**/*.csv
+
+# 本地研究笔记与本机咨询工具，不进入产品仓库
+learning/
+tools/ask_claude.ps1

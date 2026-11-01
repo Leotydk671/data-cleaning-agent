@@ -1,0 +1,11 @@
+{
+  "dataset_id": "example",
+  "data_version": "2026.11a",
+  "public_bundle_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "public_files": [
+    "public/data.csv",
+    "public/manifest.public.yaml"
+  ],
+  "eval_contract_version": 1,
+  "source": "private-data-repo/releases/data-2026.11a"
+}

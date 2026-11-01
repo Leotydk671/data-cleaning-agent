@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dq-agent"
+version = "0.1.0"
+description = "Safety core for a dataset-independent tabular data quality agent"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=1.26,<2",
+    "pandas>=2.2,<3",
+    "pyarrow>=14,<15",
+]
+
+[project.scripts]
+dq = "dq_core.cli:main"
+
+[project.optional-dependencies]
+test = ["pytest>=7.4"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q --basetemp=.tmp/pytest"

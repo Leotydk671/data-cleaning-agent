@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "dataset_id": "dq-001",
+  "data_version": "v0.1.0",
+  "created_at": "2026-10-31T12:00:00+08:00",
+  "format": "csv",
+  "task": "unspecified",
+  "primary_key": "_rid",
+  "split_column": null,
+  "target_column": null,
+  "missing_value_policy": "empty string means unknown; do not mix NA/None/null markers",
+  "files": [
+    {
+      "path": "data.csv",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "bytes": 12345
+    },
+    {
+      "path": "task.md",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "bytes": 1234
+    }
+  ],
+  "columns": [
+    {
+      "name": "_rid",
+      "declared_type": "string",
+      "description": "stable row identifier; must stay unchanged"
+    },
+    {
+      "name": "amount",
+      "declared_type": "string",
+      "description": "raw amount as text; preserve precision"
+    }
+  ],
+  "notes": "public bundle only; no oracle, noise log, seed, or canary"
+}

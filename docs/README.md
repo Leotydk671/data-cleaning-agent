@@ -1,0 +1,67 @@
+# 数据质量智能体：文档索引
+
+本目录按“问题范畴”组织，不把实验记录和临时笔记堆在工程根目录。
+
+## 先读
+
+- `concepts/00-start-here.md`：给人话版阅读路径、六个核心概念、现有文档问题和 A–F 的非工程解释。
+- `architecture/01-basic-architecture.md`：目标架构、组件分工、6 个领域工具 + `ask_user` / 13 算子、自主性档位、审批闭环、数据契约与名词表；顶部有“当前只实现 review/guarded、Pi 未接入”的状态说明。
+- `architecture/02-four-decisions-adversarial-review.md`：对四项已拍板决定的对抗分析：失败剧本、早期信号、缓解办法、跨决定矛盾和术语表。由 Opus 起草，Codex 按表格清洗场景整理。
+- `architecture/03-must-not-happen.md`：Agent 侧 fail-closed 安全不变量、临时数据视图、Plan v0 最小字段和首个 sprint 验收测试。
+- `architecture/04-agent-side-p0-gates.md`：Agent 侧 P0 封口：工具清单、预览后审批、服务端风险与证据、累计影响、内容注入、路径与版本边界。
+- `architecture/05-p0-implementation-status.md`：P0 安全内核与最小 CLI 的实现对照、66 项测试证据、已封口出口、残余风险和对外表述边界。读实现前先读这一页。
+- `architecture/06-node-and-runtime-layout.md`：Node 放项目内/用户级/系统级的差别、npm 缓存重定向、Agent 可见范围、未来桌面端打包影响。
+- `architecture/07-repository-and-release-layout.md`：代码仓库/私有数据仓库、`data.lock.json`、四个发布 profile、PyInstaller onedir、CI/PR 拒绝规则。
+- `evaluation/01-oracle-isolation.md`：oracle 隔离 S0–S3、当前机器约束、泄漏面清单、与数据组的最小数据契约和拍板事项。
+- `data-contract/01-dataset-bundle.md`：给数据组的最小打包规范：public/private 目录、`_rid`、`_split`、噪声日志、oracle 对齐和打包检查清单。
+- `data-contract/data-team-kit/README.md`：可直接交给数据组 Agent 执行的共享仓库手册；附 manifest 模板和独立校验器。
+- `operations/cli.md`：`dq` 命令、脚本格式、审批威胁模型和常见错误。
+- `operations/team-workflow.md`：四人代码协作、branch protection 的大白话、oracle 归属和最小数据交接流程。
+- `operations/open-decisions.md`：用户明确要求暂缓的三项决策（评测与分数可见性、任务定义、`_rid`/`_split`/噪声日志），以及重新评估的触发条件。
+- `research/consultation-01-synthesis.md`：外部审阅后的综合判断、必须修改项和待拍板事项。
+- `research/consultation-02-claude.md`：对外部模型阅读现有架构稿后的具体挑错记录。
+- `concepts/01-glossary-draft.md`：工程与实验名词的完整解释表，关键定义已校正。
+- `operations/ask-claude.md`：外部 Claude 咨询工具的用法、输出契约和故障处理。
+
+## 研究与学习
+
+- `../learning/INDEX.md`：学习库总索引。
+- `../learning/domains/agent-action-space/CONTEXT.md`：动作空间、表达力、权限与治理的边界定义。
+- `../learning/domains/agent-action-space/synthesis-2026-10-31.md`：两轮检索的综合结论、证据边界与最小实验设计。
+- `../learning/domains/agent-action-space/logs/2026-10-31-restricted-action-space.md`：查询记录、保留/排除理由和未核实来源。
+
+> 说明：`learning/` 是本地研究库，当前不进入代码仓库；其中要共享的结论应提炼到 `research/` 后再提交。
+- `research/consultation-03-direction.md`：检索方向评审。
+- `research/consultation-04-review.md`：证据链红队审阅；结尾被截断，补全见下一份。
+- `research/consultation-04b-continuation.md`：治理指标、补搜清单和最终表。
+- `research/consultation-05-review.md`：第二轮红队复审；包含被截断的“自由维度”开头，补全见 05b/05c。
+- `research/consultation-05b-new-evidence.md`：对 Bash 接口研究与 KaggleBench 的边界判断。
+- `research/consultation-05c-final-design.md`：约束分层、最小实验和可写结论。
+- `research/consultation-06-start-or-discuss.md`：为什么现在应开始实现，以及开工前必须锁定的四个契约。
+- `research/consultation-08-synthesis.md`：Claude 选择的下一步、CLI 验收标准和实现后的边界。
+- `research/consultation-09-node-oracle.md`：Claude 对 Node 放置与 oracle 隔离的原始回复；oracle 表格在 S0+ 处被截断。
+- `research/consultation-09-synthesis.md`：Node 与 oracle 的综合判断、当前机器约束、数据组需确认的六件事和待拍板事项。
+- `research/consultation-10-synthesis.md`：Git 分支为什么不是 oracle 隔离、四 profile 分发、conda 开发环境与 PyInstaller 发布方案的综合判断。
+- `research/consultation-11-deployment.md`：Claude 对 Git 分支、自包含交付和仓库边界的审查；A/B 部分在 B5 处被截断。
+- `research/consultation-11b-git-followup.md`：补全首次提交、仓库边界、决策表和行动顺序。
+- `research/consultation-11-synthesis.md`：本轮部署决策的综合记录：已确认事实、建议、待拍板事项和行动顺序。
+- `research/consultation-12-branch-oracle.md`：用大白话解释 branch protection、oracle 仓库归属和本地数据交接边界。
+
+## 目录
+
+| 目录 | 放什么 | 典型问题 |
+| :--- | :--- | :--- |
+| `architecture/` | 系统架构、进程边界、审批与自主性 | 这个系统由哪些部分组成？谁负责什么？ |
+| `concepts/` | 术语、Pi、A-lite、Node/Python 分工 | 这个名词是什么意思？为什么需要它？ |
+| `data-contract/` | 数据集接口、`_rid` / `_split`、噪声与 oracle | 数据组和智能体侧怎么对接？ |
+| `operations/` | CLI、运行、审批、故障排查 | 怎么跑？出问题看哪里？ |
+| `evaluation/` | 指标、评测隔离、baseline | 怎么判断清洗有效？ |
+| `research/` | 记忆、上下文、后续实验设想 | 以后想加什么？现在为什么不加？ |
+
+## 写作规则
+
+- 设计稿和已实现内容分开写；未实现的地方明确标“设计稿”。
+- “待确认”单独列，不混进结论。
+- oracle 内容只出现在评测文档，不进入 agent 可见文档。
+- 文档引用代码路径和接口名，不复制大段代码。
+- 同一事实只保留一个权威位置，其他地方用链接指向它。
