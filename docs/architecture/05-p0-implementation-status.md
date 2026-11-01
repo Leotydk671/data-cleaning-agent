@@ -1,18 +1,20 @@
 # P0 安全内核实现状态
 
-> 状态：已实现部分的验收记录，2026-10-31。  
-> 范围：只覆盖 `data-quality-agent/src/dq_core/` 的 Python 安全内核。四人协作契约、数据组合并、分类/聚类任务和 Pi 客户端仍未接入。  
+> 状态：已实现部分的验收记录，2026-11-01。
+>
+> 范围：覆盖 Python 安全内核、Pi 宿主桥和最薄智能体 CLI。四人协作契约、数据组合并、分类/聚类任务和真实 LLM 效果评测仍未完成。
+>
 > 用途：把“文档里说要这样”与“代码现在真的这样”分开。任何对外汇报都必须以本文的“已实现/未实现”边界为准。
 
 ## 0. 一句话结论
 
-Python 安全内核和最小 `dq` CLI 已经可以完成“探查 → 提案 → 影子预览 → 宿主审批 → 提交版本 → 验证”的闭环，并且把模型权限、证据伪造、路径逃逸、半成品预览、并发提交、类型损失和文本注入等出口做成了代码检查。
+Python 安全内核、Pi 宿主桥和最薄智能体 CLI 已经可以完成“探查 → 提案 → 影子预览 → 宿主审批 → 提交版本 → 验证 → 人工回滚”的闭环，并且把模型权限、证据伪造、路径逃逸、半成品预览、并发提交、类型损失和文本注入等出口做成了代码检查。
 
-但这不等于“完整 Agent 已安全上线”：Pi 宿主尚未接入，没有 OS 级沙箱，`auto` 未开放，部分算子的证据生成器还没有做。
+但这不等于“完整 Agent 已安全上线”：真实 LLM 尚未验证，没有 OS 级沙箱，`auto` 未开放，部分算子的证据生成器还没有做。
 
 ## 1. 现在实际能跑什么
 
-当前有一个可调用的 Python 核心和一个文本/JSON CLI，还没有 Pi 窗口或桌面端：
+当前有 Python 核心、管理面 `dq` CLI、Pi 宿主和最薄智能体 CLI；还没有桌面端，也还没有真实 LLM 效果数据：
 
 1. `Workspace.create()` 读取 CSV，复制输入、计算哈希、建立 base 版本并写 `INIT` 事件；
 2. `AgentSession` 以逐提案审批档（`review`）或风险分级档（`guarded`）模式探查和提出计划（档位定义见 [`concepts/02-canonical-terms.md`](../concepts/02-canonical-terms.md) 第 1 节）；
@@ -21,7 +23,8 @@ Python 安全内核和最小 `dq` CLI 已经可以完成“探查 → 提案 →
 5. `commit_plan()` 重新执行计划、核对预览哈希、检查审批 token，再原子写入不可变版本；
 6. `verify()` 对当前版本或指定版本做结构化断言；
 7. `dq init/status/propose/diff/approve/commit/verify` 走 worker JSON 请求路径；`approve` 只接受 TTY 并要求输入预览哈希前缀；
-8. 测试入口是 pytest，当前结果为 **88 passed**。
+8. `agent/src/cli.ts` 把 Pi、6 个领域工具 + `ask_user`、`host_approve_commit`、`host_status` 和 `host_revert` 接成人类对话壳；审批只接受 TTY 和预览哈希前缀，`/revert` 只处理人类命令；
+9. 当前测试基线为 Python **95 passed**、Node **29 passed**；真实 LLM 尚未验证。
 
 模型能看到的领域工具是：
 
@@ -34,7 +37,7 @@ Python 安全内核和最小 `dq` CLI 已经可以完成“探查 → 提案 →
 | `commit_plan` | 提交已登记提案 | 是；必须重算预览，必要时需要宿主 token |
 | `verify` | 对版本做断言 | 否 |
 
-另有宿主语义澄清工具 `ask_user`。`contracts.assert_model_tool_inventory()` 现在要求工具集合精确等于 6 个领域工具 + `ask_user`；CLI 提供最小 `AskUserBroker`，回答只是字符串，永远不会生成审批 token。`revert`、审批和 `publish` 不是模型工具。
+另有宿主语义澄清工具 `ask_user`。`contracts.assert_model_tool_inventory()` 和 Pi 侧的 `assertToolInventory()` 都要求工具集合精确等于 6 个领域工具 + `ask_user`；CLI 的 `ask_user` 回答只是字符串，永远不会生成审批 token。`revert`、审批和 `publish` 不是模型工具。
 
 ## 2. 已经封住的出口
 
@@ -72,7 +75,7 @@ python -m compileall -q src tests
 python -m pytest -q
 ```
 
-最近一次结果：**88 passed**（含 5 条档位语义锁定测试）。只有一个 pyarrow 的 `DatetimeTZBlock` 弃用警告，不影响本轮的 fail-closed 断言。
+最近一次结果：**95 passed**（含 5 条档位语义锁定测试和 24 条桥接测试）。Node 侧另有 **29 passed**，由 `agent` 目录的 `npm test` 运行。
 
 ## 4. 仍然没有封住的风险
 
@@ -82,7 +85,7 @@ python -m pytest -q
 | :--- | :--- | :--- | :--- |
 | 没有 OS 级隔离 | Python 与宿主仍可能同用户运行 | 路径检查只能防误操作，不能防同用户恶意进程读取 `oracle/`、改事件日志或伪造凭据 | 正式实验前使用容器、独立用户、只读挂载或把 oracle 移出本机；当前推荐后者，详见 `evaluation/01-oracle-isolation.md`。否则不得宣称“Agent 物理上看不到 oracle” |
 | 预览哈希不是外部签名 | 同用户进程可以同时改 preview、`complete.json` 和提案；当前校验能防意外损坏、崩溃和“文件写完后被换掉”，不能防有权限的恶意重算 | 不能对外宣称“审批内容绝对不可篡改” | 正式评测需要独立用户/容器或外部锚定 |
-| Pi 尚未接入 | Node/npm 未安装，未跑过 Pi 工具循环；`assert_model_tool_inventory()` 已要求精确集合，但还没有作用到 Pi 实际注册给模型的工具列表 | 目前的安全断言只覆盖 Python worker；Pi 若默认暴露 Bash/Read/Write/Edit/Web，前面的封口会被绕过 | 接 Pi 时先抓真实请求，断言工具恰好是 6 个领域工具 + `ask_user`，失败拒绝启动 |
+| 真实 LLM 尚未验证 | 假模型已验证 Pi 循环、7 工具白名单、审批、拒绝、提交和回滚；真实 Claude/Gemini 的工具调用兼容性和效果还没有数据 | 假模型只能证明链路，不证明模型会正确使用工具；模型可能反复提案、误解审批或绕过建议性提示 | A2 用带噪小数据集固定 `review` 跑 3 次，再让 Claude 与 Gemini 各跑 10 次，记录无效工具调用、审批负担和清洗质量 |
 | `auto` 未开放 | `Policy` 只接受 `review`/`guarded` | 全自动会放大未校准阈值和证据缺口，不能把设计目标当已实现 | 等隔离、证据和阈值实验完成后再开，并单独做红队评测 |
 | 阈值未实验校准 | `max_auto_changed_cells=200`、`max_cumulative_changed_cells=2000` 是绝对单元格数；影响信息现在同时给出 `changed_cells / cells_before` 比例，但比例不参与判定 | 绝对阈值会随表规模变化；小表可能过松、大表可能过严；某些语义错误改 1 格也很严重 | 用带噪数据集测误改率、漏检率、人工审批负担；按实验重设 |
 | 字面值写入仍无独立证据 | `set_cell`/`fill_constant` 现在强制审批，但没有逐格证据生成器 | 审批能看到 diff，但判断“这个值对不对”仍依赖人；模型可能提出看似合理的错误值 | 后续增加来源证据或把这类操作限制为人工显式指定 |
@@ -90,7 +93,7 @@ python -m pytest -q
 | `handle_outliers` 未实现 | 标为 unsupported | 不会误执行，但也无法处理异常值 | 先定义统计方法、阈值证据和可逆替换策略 |
 | 事件哈希链不是签名 | 能发现意外篡改和顺序错误 | 同用户恶意进程可以重算整条链；它不是密码学身份认证 | 与 OS 隔离、只追加存储或外部审计结合 |
 | 只有 CSV 输入 | `Workspace.create` 目前只接 CSV | Excel 合并单元格、公式、Parquet 嵌套类型尚未覆盖 | 多格式层单独设计，不能偷偷套用 CSV 假设 |
-| 没有桌面端或断点恢复 | CLI 是纯文本 + `--json`，`approve` 当场审批并提交 | 没有图形审批、跨进程待审批队列或会话恢复；CLI 的 TTY 检查只防误用，不是安全边界 | 后续桌面端复用同一审批视图；跨进程审批需要宿主密钥或 OS 隔离 |
+| 没有桌面端或断点恢复 | 现有 Python 管理 CLI 和 Node 智能体 CLI 都是纯文本，审批当场完成，事件日志可读但 Pi 会话本身在内存中 | 没有图形审批、跨进程待审批队列或会话恢复；CLI 的 TTY 检查只防误用，不是安全边界 | 后续桌面端复用同一审批视图；跨进程审批需要宿主密钥或 OS 隔离 |
 
 ## 5. 可以怎么对外说，不可以怎么对外说
 
@@ -101,13 +104,13 @@ python -m pytest -q
 - 预览文件有逐文件 SHA-256，宿主会重算 data/diff/summary 的内容哈希；
 - 类型、日期、路径、表头和错误详情有 fail-closed 测试；
 - `guarded` 下无证据的字面值写入、语义改写和日期不确定会要求人工审批；
-- CLI 的 `approve` 只接受 TTY，必须输入预览哈希前缀，且审批与提交在同一进程内完成，不把 token 写到磁盘或日志；
+- `dq approve` 和智能体 CLI 都只接受 TTY，必须输入预览哈希前缀；智能体 CLI 把批准记录在宿主内存中，真正提交由 Python 进程生成并消费 token，不把 token 写到磁盘或日志；
 - `ask_user` 的回答不会生成审批 token。
 
 不可以说：
 
 - “Agent 已经绝对无法读取 oracle”：没有 OS 隔离时这句话不成立；
-- “Pi 已经安全接入”：尚未接入；
+- “Pi 已经做到安全隔离”：Pi 已接入，但没有 OS 级隔离；
 - “全自动模式已经可用”：`auto` 被代码拒绝；
 - “200/2000 阈值已经验证安全”：没有实验数据；
 - “同用户恶意进程无法篡改预览或审批”：没有 OS 隔离和外部锚定时不成立；

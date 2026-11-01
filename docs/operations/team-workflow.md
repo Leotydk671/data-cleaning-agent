@@ -64,7 +64,7 @@ GitHub Free 的私有仓库不能启用 branch protection。三个选择：
 
 **先做顺序（很重要）**
 
-1. 先把仓库的第一个 commit 推到 `main`。当前仓库还没有 commit；如果先启用“Require a pull request”，可能连第一次 push 都被挡住，没必要冒这个险。如果规则已经启用并且首次 push 被拒绝，临时把 Enforcement status 改为 `Disabled`，push 成功后再改回 `Active`；这是初始化时的一次性例外。
+1. 新仓库先完成第一次 commit 并推到 `main`，再启用“Require a pull request”；否则第一次 push 可能被挡住。本仓库已完成首次推送；新建仓库时仍按此顺序。如果规则已经启用并且首次 push 被拒绝，临时把 Enforcement status 改为 `Disabled`，push 成功后再改回 `Active`；这是初始化时的一次性例外。
 2. 在 **Settings → Collaborators** 邀请另一名 review 成员，对方接受邀请。
 3. 再创建并启用 Ruleset。原因是 GitHub 不允许作者批准自己的 PR；如果只有你一个人有写权限，要求 1 approval 会让所有 PR 都合不进去。
 4. 等第一次 PR 跑完 CI，再回来补 status check。

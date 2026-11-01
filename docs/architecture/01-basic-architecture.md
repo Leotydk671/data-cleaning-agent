@@ -4,7 +4,7 @@
 >
 > **安全基线**：四条已拍板决定的对抗分析见 `02-four-decisions-adversarial-review.md`；fail-closed 不变量见 `03-must-not-happen.md`；审批、证据、风险与工具边界的 P0 封口见 `04-agent-side-p0-gates.md`。实现时以 `03` 的不变量和 `04` 的出口封堵为准；本文中“审批发生在计划阶段”的描述已被 `04` 收紧为“审批预览后的实际 diff”。
 >
-> **实现状态（2026-11-01）**：Python 安全内核、最小 `dq` CLI 和 Pi 宿主骨架（含 A-lite 桥）已落地；Python 88 项、Node 21 项测试通过。当前只开放 `review` 与 `guarded`，`auto` 被代码拒绝；尚未接入真实 LLM 和 CLI 外壳。模型领域工具是 6 个，另有宿主语义澄清工具 `ask_user`；`revert`、审批和 `publish` 都是宿主/人类专用，不在模型工具清单中。完整差异与残余风险见 `05-p0-implementation-status.md`。
+> **实现状态（2026-11-01）**：Python 安全内核、管理面 `dq` CLI、Pi 宿主骨架（含 A-lite 桥）和智能体最薄 CLI 已落地；Python 95 项、Node 29 项测试通过。当前只开放 `review` 与 `guarded`，`auto` 被代码拒绝；最薄 CLI 已用本地假模型完成审批/拒绝/提交/回滚验收，但尚未验证真实 LLM 的工具调用兼容性和清洗效果。模型领域工具是 6 个，另有宿主语义澄清工具 `ask_user`；`revert`、审批和 `publish` 都是宿主/人类专用，不在模型工具清单中。完整差异与残余风险见 `05-p0-implementation-status.md`。
 
 **建议阅读顺序**：1–4 节先建立整体图景；5–7 节看组件分工与审批；8–9 节看工程边界和数据契约；10–13 节查名词、误解和自检。
 

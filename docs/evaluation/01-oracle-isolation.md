@@ -1,6 +1,7 @@
 # oracle 隔离与最小数据契约
 
-> 状态：设计稿，2026-10-31。当前**没有实现任何 OS 级隔离**；Pi 尚未接入；四人代码尚未合并。  
+> 状态：设计稿，2026-11-01。当前**没有实现任何 OS 级隔离**；Pi 宿主和最薄 CLI 已接入（假模型验收），真实 LLM 与四人代码尚未合并。
+>
 > 结论先说：**当前采用 S0+：本机只保留 `workspace/public` 和 `workspace/published`，test oracle 不放在本机；validation oracle 可以放在本机 `private/`，但只由宿主评测，Agent 只能拿到聚合指标。** S1/S2/S3 是升级路径，不是现在要做的工程。
 
 ## 1. 先解释名词
@@ -181,7 +182,7 @@
 
 ## 8. 当前最小动作
 
-### 现在（Pi 未接入）
+### 当前阶段（Pi 已接入、CLI 已打通；以下仍按此执行）
 
 1. 把 `private/` 留空，并在 README 和运行说明里写明“oracle 不在本机”。
 2. 给 `workspace/public` 和 `workspace/published` 建立目录约定；确认 Agent 根目录不是仓库根目录。
@@ -189,7 +190,7 @@
 4. 给日志和错误信息做脱敏，至少不打印 `private/` 或 oracle 路径。
 5. 写一份 public bundle 的最小 manifest 草案，交给数据组确认字段。
 
-### 接入 Pi 之前
+### Pi 工具边界回归清单（接入时已执行，保留用于回归）
 
 1. 抓真实请求，断言 Pi 注册给模型的工具恰好是 6 个领域工具 + `ask_user`。
 2. 伪造 `bash`、`read`、`write`、`web` tool call，断言拒绝且无副作用。

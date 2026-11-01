@@ -1,6 +1,7 @@
 # 仓库与发布布局
 
-> 状态：设计稿，2026-10-31。**Git 已初始化（`main`，0 commit、0 remote），尚未实现打包。**  
+> 状态：设计稿，2026-10-31；状态行于 2026-11-01 更新。**代码已提交到 GitHub 私有仓库，`main` 启用分支保护和 Windows/Ubuntu 双平台 CI；Pi 与最薄 CLI 已接入；PyInstaller 打包尚未实现。**
+>
 > 目的：把“代码、数据、oracle、发布包”分开，保证普通用户拿到的是可直接运行的 runtime，评测人员拿到的是 eval-kit + 加密 oracle-pack。
 
 ## 1. 一句话原则
@@ -145,7 +146,7 @@ build/venv/Scripts/pyinstaller --clean --noconfirm dq_core.spec
 
 - `.conda` 创建成功：Python 3.12.16、numpy 1.26.4、pandas 2.2.3、pyarrow 14.0.2；
 - 该环境 **66 passed**；
-- 2026-11-01 复测：同一环境 **88 passed**（新增桥接 17 条、档位语义 5 条）；
+- 2026-11-01 复测：同一环境 **95 passed**（新增桥接 24 条、档位语义 5 条等）；Node 侧 **29 passed**；
 - `.conda` 约 1.5 GB，`.conda-pkgs` 约 1.9 GB；
 - conda 会警告“Unable to register environment”，因为 `%USERPROFILE%\.conda\environments.txt` 不可写；不影响直接用 `.conda\python.exe`；
 - `conda activate ./.conda` 可能找不到该环境，脚本和文档统一用绝对路径 `.conda\python.exe`。
@@ -190,7 +191,7 @@ build/venv/Scripts/pyinstaller --clean --noconfirm dq_core.spec
 
 | 阶段 | 做法 |
 | :--- | :--- |
-| 现在（Pi 未接入） | 建 Git 骨架、CI、PR 拒绝规则、`data.lock` 草案、`.conda` 开发环境 |
+| 现在（Pi 已接入、CLI 已打通） | 维护 CI 和 PR 规则、`data.lock` 草案、`.conda` 开发环境；准备真实 LLM 实验（A2） |
 | 接入 Pi 后 | Pi 代码进 `agent/`；锁文件；工具白名单负向测试 |
 | 第一个可分发包 | Windows x64 PyInstaller onedir zip；runtime + eval-kit |
 | 论文/最终交付 | tag 冻结；可选 macOS/Linux；SBOM 和许可证清单 |
