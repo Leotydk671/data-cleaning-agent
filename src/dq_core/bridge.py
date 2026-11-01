@@ -1,0 +1,137 @@
+"""dq.bridge.v0: one-shot transport between the Node host and dq_core.
+
+Contract:
+
+* one process handles exactly one request;
+* the request is one UTF-8 JSON object on stdin;
+* exactly one JSON object is written to stdout, followed by a newline;
+* exit code 0 means "the bridge ran"; failures are reported inside the
+  envelope, so the host must read `ok`, not only the exit code;
+* exit code 1 is reserved for a bridge that could not finish at all.
+
+Cross-call state lives on disk and is keyed by run_id, which the host keeps
+stable for a whole conversation. Nothing else survives between processes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+from .errors import DQError, fail
+from .host import HostControl
+from .session import AgentSession
+from .workspace import Workspace
+from .worker import handle_request
+
+BRIDGE_VERSION = "dq.bridge.v0"
+RUN_ID_PATTERN = re.compile(r"^run_[A-Za-z0-9_\-]{1,64}$")
+REQUEST_KEYS = {"bridge_version", "request_id", "kind", "run_id", "timeout_ms", "trace_id", "payload"}
+APPROVAL_KEYS = {"proposal_id", "approver", "expected_preview_hash"}
+
+
+def _exact_keys(value: dict[str, Any], allowed: set[str], where: str) -> None:
+    unknown = set(value) - allowed
+    if unknown:
+        fail("unknown_field", f"unknown field in {where}", fields=sorted(unknown))
+
+
+def validate_bridge_request(payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        fail("invalid_bridge_request", "bridge request must be an object")
+    _exact_keys(payload, REQUEST_KEYS, "bridge request")
+    if payload.get("bridge_version") != BRIDGE_VERSION:
+        fail("bridge_version_mismatch", "unsupported bridge version", expected=BRIDGE_VERSION)
+    request_id = payload.get("request_id")
+    if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
+        fail("invalid_request_id", "request_id is invalid")
+    kind = payload.get("kind")
+    if kind not in {"tool", "host_approve_commit"}:
+        fail("invalid_kind", "kind must be tool or host_approve_commit", kind=str(kind)[:40])
+    run_id = payload.get("run_id")
+    if not isinstance(run_id, str) or not RUN_ID_PATTERN.match(run_id):
+        fail("invalid_run_id", "run_id must look like run_<id>", run_id=str(run_id)[:80])
+    timeout_ms = payload.get("timeout_ms")
+    if timeout_ms is not None and (not isinstance(timeout_ms, int) or isinstance(timeout_ms, bool) or timeout_ms <= 0):
+        fail("invalid_timeout", "timeout_ms must be a positive integer")
+    body = payload.get("payload")
+    if not isinstance(body, dict):
+        fail("invalid_payload", "payload must be an object")
+    if kind == "tool" and body.get("request_id") != request_id:
+        fail("request_id_mismatch", "inner request_id must equal the outer one")
+    return payload
+
+
+def dispatch(request: dict[str, Any], workspace: Workspace, mode: str, allow_host_actions: bool) -> dict[str, Any]:
+    session = AgentSession(workspace, autonomy=mode, run_id=request["run_id"])
+    if request["kind"] == "tool":
+        return handle_request(request["payload"], session)
+    if not allow_host_actions:
+        fail("host_action_not_allowed", "this process was not started for host actions")
+    args = request["payload"]
+    _exact_keys(args, APPROVAL_KEYS, "approval payload")
+    proposal_id = args.get("proposal_id")
+    approver = args.get("approver", "user")
+    expected = args.get("expected_preview_hash")
+    if not isinstance(proposal_id, str) or not isinstance(approver, str):
+        fail("invalid_approval", "proposal_id and approver must be strings")
+    if expected is not None and not isinstance(expected, str):
+        fail("invalid_approval", "expected_preview_hash must be a string or null")
+    control = HostControl(workspace)
+    return control.approve_and_commit(session, proposal_id, approver=approver, expected_preview_hash=expected)
+
+
+def _respond(payload: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n")
+    sys.stdout.flush()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="dq_core.bridge")
+    parser.add_argument("--workspace", required=True)
+    parser.add_argument("--mode", choices=["review", "guarded"], default="review")
+    parser.add_argument("--allow-host-actions", action="store_true")
+    args = parser.parse_args(argv)
+
+    request_id: Any = None
+    try:
+        raw = sys.stdin.buffer.read().decode("utf-8")
+        try:
+            payload = json.loads(raw)
+        except ValueError as error:
+            fail("invalid_json", "request is not valid JSON", error=str(error)[:200])
+        request = validate_bridge_request(payload)
+        request_id = request["request_id"]
+        workspace = Workspace.open(Path(args.workspace))
+        result = dispatch(request, workspace, args.mode, args.allow_host_actions)
+        _respond({
+            "bridge_version": BRIDGE_VERSION,
+            "request_id": request_id,
+            "ok": True,
+            "result": result,
+        })
+        return 0
+    except DQError as error:
+        _respond({
+            "bridge_version": BRIDGE_VERSION,
+            "request_id": request_id,
+            "ok": False,
+            "error": error.payload(),
+        })
+        return 0
+    except Exception as error:  # pragma: no cover - defensive
+        _respond({
+            "bridge_version": BRIDGE_VERSION,
+            "request_id": request_id,
+            "ok": False,
+            "error": {"code": "internal_error", "message": type(error).__name__, "details": {}},
+        })
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
