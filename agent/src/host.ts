@@ -1,0 +1,73 @@
+import {
+  DefaultResourceLoader,
+  SessionManager,
+  createAgentSession,
+} from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { readFileSync } from "node:fs";
+import { assertToolInventory, TOOL_NAMES } from "./manifest.ts";
+import { buildDqTools, type DqToolBackend } from "./tools.ts";
+
+const SYSTEM_PROMPT = readFileSync(new URL("./system-prompt.md", import.meta.url), "utf8");
+
+export interface DqSessionOptions {
+  cwd: string;
+  agentDir: string;
+}
+
+/** Stub tools exist only for adversarial startup tests; they never touch data. */
+export function buildStubTools() {
+  return TOOL_NAMES.map((name) => ({
+    name,
+    label: name,
+    description: "dq domain tool stub: " + name,
+    parameters: Type.Object({}, { additionalProperties: false }),
+    async execute(_id: string, params: unknown) {
+      return {
+        content: [{ type: "text" as const, text: name + ":stub:" + JSON.stringify(params ?? {}) }],
+      };
+    },
+  }));
+}
+
+export function buildResourceLoader(options: DqSessionOptions) {
+  return new DefaultResourceLoader({
+    cwd: options.cwd,
+    agentDir: options.agentDir,
+    systemPrompt: SYSTEM_PROMPT,
+    noExtensions: true,
+    noSkills: true,
+    noPromptTemplates: true,
+    noThemes: true,
+    noContextFiles: true,
+  });
+}
+
+type ToolSet = ReturnType<typeof buildDqTools> | ReturnType<typeof buildStubTools>;
+
+export interface CreateDqSessionOptions extends DqSessionOptions {
+  /** Where domain tool calls go. Required: a session without a backend fails on first use. */
+  backend: DqToolBackend;
+  /** Test-only override, for startup assertions. */
+  customTools?: ToolSet;
+}
+
+export async function createDqSession(options: CreateDqSessionOptions) {
+  const loader = buildResourceLoader(options);
+  await loader.reload();
+
+  const customTools: ToolSet = options.customTools ?? buildDqTools(options.backend);
+
+  const { session } = await createAgentSession({
+    cwd: options.cwd,
+    agentDir: options.agentDir,
+    sessionManager: SessionManager.inMemory(options.cwd),
+    noTools: "all",
+    tools: [...TOOL_NAMES],
+    customTools,
+    resourceLoader: loader,
+  });
+
+  assertToolInventory(session.getCallableToolNames());
+  return session;
+}
