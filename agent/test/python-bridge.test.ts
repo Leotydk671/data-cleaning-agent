@@ -127,3 +127,40 @@ test("bad configuration is rejected before any process starts", () => {
     (error) => error instanceof BridgeError && error.code === "bridge_config",
   );
 });
+
+test("host status and revert move HEAD without rewriting immutable versions", async (t) => {
+  const { workspace } = makeWorkspace(t);
+  const bridge = bridgeFor(workspace, "review");
+  const before = await bridge.callTool("inspect", { columns: null, limit: 1 });
+  const statusBefore = await bridge.workspaceStatus();
+  assert.equal(statusBefore.head, before.version);
+  assert.equal(statusBefore.versions.length, 1);
+
+  const proposal = await bridge.callTool("propose_plan", { plan: setCellPlan(before.version) });
+  const committed = await bridge.approveAndCommit(proposal.proposal_id, {
+    expectedPreviewHash: proposal.preview_hash,
+  });
+  assert.notEqual(committed.version, before.version);
+  const statusAfter = await bridge.workspaceStatus();
+  assert.equal(statusAfter.head, committed.version);
+  assert.equal(statusAfter.versions.length, 2);
+
+  const reverted = await bridge.revert(before.version, { reason: "test rollback" });
+  assert.equal(reverted.version, before.version);
+  const statusFinal = await bridge.workspaceStatus();
+  assert.equal(statusFinal.head, before.version);
+  assert.equal(statusFinal.versions.length, 2);
+  const inspected = await bridge.callTool("inspect", { columns: null, limit: 1 });
+  assert.equal(inspected.version, before.version);
+  assert.equal(inspected.sample[0].note, "x");
+});
+
+test("an agent actor cannot invoke host revert", async (t) => {
+  const { workspace } = makeWorkspace(t);
+  const bridge = bridgeFor(workspace, "review");
+  const before = await bridge.callTool("inspect", { columns: null, limit: 1 });
+  await assert.rejects(
+    () => bridge.revert(before.version, { actor: "agent" }),
+    (error) => error instanceof BridgeError && error.code === "host_required",
+  );
+});

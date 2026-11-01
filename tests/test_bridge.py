@@ -62,6 +62,25 @@ def approval_request(proposal_id: str, request_id: str = "req-2", run_id: str = 
         "run_id": run_id,
         "payload": body,
     }
+def revert_request(target_version: str, request_id: str = "req-3", run_id: str = RUN_ID, **extra) -> dict:
+    body = {"target_version": target_version, **extra}
+    return {
+        "bridge_version": BRIDGE_VERSION,
+        "request_id": request_id,
+        "kind": "host_revert",
+        "run_id": run_id,
+        "payload": body,
+    }
+
+
+def status_request(request_id: str = "req-4", run_id: str = RUN_ID, **extra) -> dict:
+    return {
+        "bridge_version": BRIDGE_VERSION,
+        "request_id": request_id,
+        "kind": "host_status",
+        "run_id": run_id,
+        "payload": extra,
+    }
 
 
 class _Stdin:
@@ -144,7 +163,7 @@ def test_bridge_rejects_an_unsupported_version(tmp_path, monkeypatch) -> None:
 def test_bridge_rejects_an_unknown_kind(tmp_path, monkeypatch) -> None:
     workspace = make_workspace(tmp_path)
     request = tool_request("inspect", {"columns": None, "limit": 2})
-    request["kind"] = "host_revert"
+    request["kind"] = "host_delete_everything"
     code, response, _ = run_bridge(monkeypatch, workspace, request, mode="guarded")
     assert response["ok"] is False
     assert response["error"]["code"] == "invalid_kind"
@@ -341,3 +360,91 @@ def test_bridge_keeps_the_run_across_separate_processes(tmp_path) -> None:
     version = committed["result"]["version"]
     assert version != base_version
     assert workspace.current_head() == version
+
+def test_bridge_host_status_requires_the_explicit_flag(tmp_path, monkeypatch) -> None:
+    workspace = make_workspace(tmp_path)
+    code, response, _ = run_bridge(monkeypatch, workspace, status_request(), mode="guarded")
+    assert code == 0
+    assert response["ok"] is False
+    assert response["error"]["code"] == "host_action_not_allowed"
+
+
+def test_bridge_host_status_is_read_only_and_reports_versions(tmp_path, monkeypatch) -> None:
+    workspace = make_workspace(tmp_path)
+    before = workspace.current_head()
+    code, response, _ = run_bridge(
+        monkeypatch, workspace, status_request(), mode="guarded", allow_host_actions=True,
+    )
+    assert code == 0
+    assert response["ok"] is True
+    assert response["result"]["head"] == before
+    assert response["result"]["workspace"] == str(workspace.root)
+    assert [item["version"] for item in response["result"]["versions"]] == [before]
+
+
+def test_bridge_host_status_rejects_unknown_fields(tmp_path, monkeypatch) -> None:
+    workspace = make_workspace(tmp_path)
+    code, response, _ = run_bridge(
+        monkeypatch, workspace, status_request(include_oracle=True), mode="guarded", allow_host_actions=True,
+    )
+    assert code == 0
+    assert response["ok"] is False
+    assert response["error"]["code"] == "unknown_field"
+
+
+def test_bridge_host_revert_requires_the_explicit_flag(tmp_path, monkeypatch) -> None:
+    workspace = make_workspace(tmp_path)
+    base = workspace.current_head()
+    code, response, _ = run_bridge(monkeypatch, workspace, revert_request(base), mode="guarded")
+    assert code == 0
+    assert response["ok"] is False
+    assert response["error"]["code"] == "host_action_not_allowed"
+
+
+def test_bridge_host_revert_moves_head_back_without_rewriting_versions(tmp_path, monkeypatch) -> None:
+    workspace = make_workspace(tmp_path)
+    base = workspace.current_head()
+    _, proposed, _ = run_bridge(
+        monkeypatch, workspace, tool_request("propose_plan", {"plan": plan_for(workspace)}), mode="review",
+    )
+    proposal = proposed["result"]["result"]
+    _, committed, _ = run_bridge(
+        monkeypatch, workspace, approval_request(proposal["proposal_id"], expected_preview_hash=proposal["preview_hash"]),
+        mode="review", allow_host_actions=True,
+    )
+    assert committed["ok"] is True, committed
+    versions_after_commit = len(workspace.list_versions())
+    assert versions_after_commit == 2
+
+    code, reverted, _ = run_bridge(
+        monkeypatch, workspace, revert_request(base, reason="test rollback"), mode="review", allow_host_actions=True,
+    )
+    assert code == 0
+    assert reverted["ok"] is True, reverted
+    assert reverted["result"]["version"] == base
+    assert workspace.current_head() == base
+    assert len(workspace.list_versions()) == versions_after_commit
+
+
+def test_bridge_host_revert_refuses_an_agent_actor(tmp_path, monkeypatch) -> None:
+    workspace = make_workspace(tmp_path)
+    base = workspace.current_head()
+    code, response, _ = run_bridge(
+        monkeypatch, workspace, revert_request(base, actor="agent"), mode="guarded", allow_host_actions=True,
+    )
+    assert code == 0
+    assert response["ok"] is False
+    assert response["error"]["code"] == "host_required"
+    assert workspace.current_head() == base
+
+
+def test_bridge_host_revert_rejects_unknown_fields(tmp_path, monkeypatch) -> None:
+    workspace = make_workspace(tmp_path)
+    base = workspace.current_head()
+    code, response, _ = run_bridge(
+        monkeypatch, workspace, revert_request(base, force=True), mode="guarded", allow_host_actions=True,
+    )
+    assert code == 0
+    assert response["ok"] is False
+    assert response["error"]["code"] == "unknown_field"
+    assert "force" in response["error"]["details"]["fields"]

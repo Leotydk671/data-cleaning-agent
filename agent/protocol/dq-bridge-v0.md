@@ -74,7 +74,7 @@
 | :--- | :--- | :--- | :--- |
 | `bridge_version` | string | 是 | 必须严格等于 `dq.bridge.v0`；不匹配直接拒绝 |
 | `request_id` | string | 是 | 本次调用编号，1–128 字符；响应必须原样带回 |
-| `kind` | string | 是 | `tool` 或 `host_approve_commit` |
+| `kind` | string | 是 | `tool`、`host_approve_commit`、`host_revert` 或 `host_status`；后三者都要求 `--allow-host-actions` |
 | `run_id` | string | 是 | 形如 `run_<字母数字下划线短横>`，≤64 字符的 id 部分 |
 | `timeout_ms` | int | 否 | 宿主给这次调用留的毫秒数。**桥目前不自己计时**，到点由宿主杀进程；带上它是给将来留的 |
 | `trace_id` | string | 否 | 预留：将来把一次对话里所有调用串起来 |
@@ -151,6 +151,25 @@
 `result`：`{ proposal_id, version, already_committed, risk, impact }`。
 
 **审批 token 绝不跨界。** 流程是：宿主喊一声“同意”，Python 进程内部生成 token、立刻用来提交、提交完立刻作废，整个过程不返回 token、不落盘、不经过 Node。这样模型即使拿到了全部工具参数，也没有任何途径伪造一次批准。
+## kind = host_status
+
+这是**只读宿主动作**，不是模型工具。`payload` 必须为空对象；返回 `{ workspace, dataset_id, head, versions, event_count }`。它不会创建新的 run 目录，也不会改 HEAD。
+
+## kind = host_revert
+
+这是**宿主动作**，不是模型工具。只有 `--allow-host-actions` 的进程才会执行；不接受任意路径，只接受版本 id。
+
+`payload`：
+
+| 字段 | 必填 | 说明 |
+| :--- | :--- | :--- |
+| `target_version` | 是 | 必须是一个存在的祖先版本；不能回滚到未来分支 |
+| `reason` | 否 | 默认 `user requested`，最多 500 字符，写入事件日志 |
+| `actor` | 否 | 默认 `user`；`agent` 会被 `HostControl.revert` 以 `host_required` 拒绝 |
+
+`result`：`{ ok: true, event, version }`。它只追加一条 `HEAD_MOVED` 事件；不可变数据版本不重写、不删除。
+
+两条宿主路径都使用 unknown-field 校验：多传字段（例如 `force`）会直接报 `unknown_field`，不会静默忽略。
 
 ## 错误码分层
 
@@ -240,7 +259,8 @@
 
 | 侧 | 文件 | 条数 | 覆盖 |
 | :--- | :--- | :--- | :--- |
-| Python | `tests/test_bridge.py` | 17 | 信封校验、UTF-8、审批流、token 不外泄、策略变更被拒、跨进程 run 连续性 |
-| TypeScript | `agent/test/python-bridge.test.ts` | 9 | 冷启动调用、中文往返、领域错误透传、超时杀进程、启动失败、配置校验 |
+| Python | `tests/test_bridge.py` | 24 | 信封校验、UTF-8、审批流、token 不外泄、策略变更被拒、跨进程 run 连续性、宿主状态、宿主回滚 |
+| TypeScript | `agent/test/python-bridge.test.ts` | 11 | 冷启动调用、中文往返、领域错误透传、宿主状态/回滚、超时杀进程、启动失败、配置校验 |
 | TypeScript | `agent/test/tools.test.ts` | 7 | 工具 schema、错误码透传、`ask_user` 留在宿主、TS 与 Python 算子表一致 |
 | TypeScript | `agent/test/e2e.test.ts` | 1 | 假模型驱动一轮，模型上下文里是 `dq_core` 的真实行 |
+| TypeScript | `agent/test/cli.test.ts` | 4 | 非 TTY fail-closed、拒绝/错哈希不改 HEAD、批准后提交与人类回滚 |

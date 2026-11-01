@@ -45,9 +45,15 @@ export function buildResourceLoader(options: DqSessionOptions) {
 
 type ToolSet = ReturnType<typeof buildDqTools> | ReturnType<typeof buildStubTools>;
 
+type CreateSessionOptions = NonNullable<Parameters<typeof createAgentSession>[0]>;
+
 export interface CreateDqSessionOptions extends DqSessionOptions {
   /** Where domain tool calls go. Required: a session without a backend fails on first use. */
   backend: DqToolBackend;
+  /** Explicit provider model for a shell; omitted in assembly-only tests. */
+  model?: CreateSessionOptions["model"];
+  /** Runtime that resolves credentials for `model`. */
+  modelRuntime?: CreateSessionOptions["modelRuntime"];
   /** Test-only override, for startup assertions. */
   customTools?: ToolSet;
 }
@@ -61,6 +67,8 @@ export async function createDqSession(options: CreateDqSessionOptions) {
   const { session } = await createAgentSession({
     cwd: options.cwd,
     agentDir: options.agentDir,
+    model: options.model,
+    modelRuntime: options.modelRuntime,
     sessionManager: SessionManager.inMemory(options.cwd),
     noTools: "all",
     tools: [...TOOL_NAMES],

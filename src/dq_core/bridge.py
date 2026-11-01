@@ -32,6 +32,7 @@ BRIDGE_VERSION = "dq.bridge.v0"
 RUN_ID_PATTERN = re.compile(r"^run_[A-Za-z0-9_\-]{1,64}$")
 REQUEST_KEYS = {"bridge_version", "request_id", "kind", "run_id", "timeout_ms", "trace_id", "payload"}
 APPROVAL_KEYS = {"proposal_id", "approver", "expected_preview_hash"}
+REVERT_KEYS = {"target_version", "reason", "actor"}
 
 
 def _exact_keys(value: dict[str, Any], allowed: set[str], where: str) -> None:
@@ -50,8 +51,8 @@ def validate_bridge_request(payload: Any) -> dict[str, Any]:
     if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
         fail("invalid_request_id", "request_id is invalid")
     kind = payload.get("kind")
-    if kind not in {"tool", "host_approve_commit"}:
-        fail("invalid_kind", "kind must be tool or host_approve_commit", kind=str(kind)[:40])
+    if kind not in {"tool", "host_approve_commit", "host_revert", "host_status"}:
+        fail("invalid_kind", "kind must be tool or a host action", kind=str(kind)[:40])
     run_id = payload.get("run_id")
     if not isinstance(run_id, str) or not RUN_ID_PATTERN.match(run_id):
         fail("invalid_run_id", "run_id must look like run_<id>", run_id=str(run_id)[:80])
@@ -67,11 +68,29 @@ def validate_bridge_request(payload: Any) -> dict[str, Any]:
 
 
 def dispatch(request: dict[str, Any], workspace: Workspace, mode: str, allow_host_actions: bool) -> dict[str, Any]:
-    session = AgentSession(workspace, autonomy=mode, run_id=request["run_id"])
     if request["kind"] == "tool":
+        session = AgentSession(workspace, autonomy=mode, run_id=request["run_id"])
         return handle_request(request["payload"], session)
     if not allow_host_actions:
         fail("host_action_not_allowed", "this process was not started for host actions")
+    control = HostControl(workspace)
+    if request["kind"] == "host_status":
+        _exact_keys(request["payload"], set(), "status payload")
+        return control.status()
+    if request["kind"] == "host_revert":
+        args = request["payload"]
+        _exact_keys(args, REVERT_KEYS, "revert payload")
+        target_version = args.get("target_version")
+        reason = args.get("reason", "user requested")
+        actor = args.get("actor", "user")
+        if not isinstance(target_version, str) or not target_version:
+            fail("invalid_revert", "target_version must be a non-empty string")
+        if not isinstance(reason, str) or not reason or len(reason) > 500:
+            fail("invalid_revert", "reason must be a non-empty string of at most 500 characters")
+        if not isinstance(actor, str) or not actor:
+            fail("invalid_revert", "actor must be a non-empty string")
+        return control.revert(target_version, reason=reason, actor=actor)
+    session = AgentSession(workspace, autonomy=mode, run_id=request["run_id"])
     args = request["payload"]
     _exact_keys(args, APPROVAL_KEYS, "approval payload")
     proposal_id = args.get("proposal_id")
@@ -81,7 +100,6 @@ def dispatch(request: dict[str, Any], workspace: Workspace, mode: str, allow_hos
         fail("invalid_approval", "proposal_id and approver must be strings")
     if expected is not None and not isinstance(expected, str):
         fail("invalid_approval", "expected_preview_hash must be a string or null")
-    control = HostControl(workspace)
     return control.approve_and_commit(session, proposal_id, approver=approver, expected_preview_hash=expected)
 
 

@@ -23,7 +23,7 @@ const MAX_STDOUT_BYTES = 8 * 1024 * 1024;
 const MAX_STDERR_BYTES = 64 * 1024;
 
 export type Autonomy = "review" | "guarded";
-export type BridgeKind = "tool" | "host_approve_commit";
+export type BridgeKind = "tool" | "host_approve_commit" | "host_revert" | "host_status";
 
 export interface PythonBridgeOptions {
   pythonPath: string;
@@ -41,6 +41,19 @@ export interface CallOptions {
 export interface ApprovalOptions extends CallOptions {
   approver?: string;
   expectedPreviewHash?: string;
+}
+
+export interface RevertOptions extends CallOptions {
+  reason?: string;
+  actor?: string;
+}
+
+export interface WorkspaceStatus {
+  workspace: string;
+  dataset_id: string;
+  head: string;
+  versions: Array<{ version: string; kind: string | null; parent: string | null }>;
+  event_count: number;
 }
 
 /** A failure that carries the dq error code, whatever layer produced it. */
@@ -139,6 +152,41 @@ export class PythonBridge {
     return this.#enqueue(() =>
       this.#invoke(requestId, "host_approve_commit", payload, true, options.signal),
     );
+  }
+
+  /**
+   * Move HEAD back to an ancestor. This is a host-only action and is never
+   * registered as a model tool. The immutable data versions are not rewritten.
+   */
+  revert(targetVersion: string, options: RevertOptions = {}): Promise<unknown> {
+    if (typeof targetVersion !== "string" || !targetVersion) {
+      throw new BridgeError("invalid_revert", "targetVersion must be a non-empty string");
+    }
+    if (options.reason !== undefined && (typeof options.reason !== "string" || !options.reason || options.reason.length > 500)) {
+      throw new BridgeError("invalid_revert", "reason must be a non-empty string of at most 500 characters");
+    }
+    if (options.actor !== undefined && (typeof options.actor !== "string" || !options.actor)) {
+      throw new BridgeError("invalid_revert", "actor must be a non-empty string");
+    }
+    const requestId = this.#nextRequestId();
+    const payload: Record<string, unknown> = { target_version: targetVersion };
+    if (options.reason !== undefined) payload.reason = options.reason;
+    if (options.actor !== undefined) payload.actor = options.actor;
+    return this.#enqueue(() =>
+      this.#invoke(requestId, "host_revert", payload, true, options.signal),
+    );
+  }
+
+  /** Read-only workspace state for the human shell; not a model-visible tool. */
+  async workspaceStatus(options: CallOptions = {}): Promise<WorkspaceStatus> {
+    const requestId = this.#nextRequestId();
+    const result = await this.#enqueue(() =>
+      this.#invoke(requestId, "host_status", {}, true, options.signal),
+    );
+    if (result === null || typeof result !== "object" || Array.isArray(result)) {
+      throw new BridgeError("bridge_bad_envelope", "status result is not an object", {}, requestId);
+    }
+    return result as WorkspaceStatus;
   }
 
   #nextRequestId(): string {
