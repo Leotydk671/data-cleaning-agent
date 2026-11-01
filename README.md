@@ -60,5 +60,5 @@ python -m dq_core.cli --workspace .dq verify
 .\.conda\python.exe -m pytest -q
 ```
 
-pytest 的临时目录固定为 `.tmp/pytest`，已被 `.gitignore` 排除；因此不需要改系统 `TEMP`。
+pytest 的临时目录固定为 `.tmp/pytest`；`.tmp/.gitkeep` 保证干净 checkout 里父目录存在，其余内容仍被 `.gitignore` 排除；因此不需要改系统 `TEMP`。
 最近结果：**66 passed**；只有一个 pyarrow `DatetimeTZBlock` 弃用警告。
