@@ -36,17 +36,18 @@ class DQError(Exception):
     def __str__(self) -> str:
         return f"{self.code}: {self.message}"
 
-    def to_dict(self) -> dict[str, Any]:
+    def payload(self) -> dict[str, Any]:
+        """The bare error object, without the legacy {"ok": False} wrapper."""
         from .util import safe_text
 
         return {
-            "ok": False,
-            "error": {
-                "code": self.code,
-                "message": safe_text(self.message, limit=500),
-                "details": _safe_detail(self.details),
-            },
+            "code": self.code,
+            "message": safe_text(self.message, limit=500),
+            "details": _safe_detail(self.details),
         }
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"ok": False, "error": self.payload()}
 
 
 def fail(code: str, message: str, **details: Any) -> None:

@@ -24,3 +24,7 @@ node_modules/
 # 本地研究笔记与本机咨询工具，不进入产品仓库
 learning/
 tools/ask_claude.ps1
+
+# Pi 运行态：只提交探针用的 provider 配置
+agent/.pi-agent/*
+!agent/.pi-agent/models.json

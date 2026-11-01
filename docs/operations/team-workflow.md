@@ -4,6 +4,8 @@
 > 目标：把“代码合并”“数据交接”“oracle 保密”三件事分开，避免把测试答案带进 Agent 机器。
 
 > 数据组要实际执行时，直接使用 `../data-contract/data-team-kit/README.md`。
+>
+> 名词提醒：本文中的 review 指 GitHub PR 的“审阅”动作，不是智能体的自主性模式 `review`。模式名与直觉相反，权威定义见 [`concepts/02-canonical-terms.md`](../concepts/02-canonical-terms.md) 第 1 节。
 
 ## 1. 角色
 
@@ -62,7 +64,7 @@ GitHub Free 的私有仓库不能启用 branch protection。三个选择：
 
 **先做顺序（很重要）**
 
-1. 先把仓库的第一个 commit 推到 `main`。当前仓库还没有 commit；如果先启用“Require a pull request”，可能连第一次 push 都被挡住，没必要冒这个险。如果规则已经启用并且首次 push 被拒绝，临时把 Enforcement status 改为 `Disabled`，push 成功后再改回 `Active`；这是初始化时的一次性例外。
+1. 新仓库先完成第一次 commit 并推到 `main`，再启用“Require a pull request”；否则第一次 push 可能被挡住。本仓库已完成首次推送；新建仓库时仍按此顺序。如果规则已经启用并且首次 push 被拒绝，临时把 Enforcement status 改为 `Disabled`，push 成功后再改回 `Active`；这是初始化时的一次性例外。
 2. 在 **Settings → Collaborators** 邀请另一名 review 成员，对方接受邀请。
 3. 再创建并启用 Ruleset。原因是 GitHub 不允许作者批准自己的 PR；如果只有你一个人有写权限，要求 1 approval 会让所有 PR 都合不进去。
 4. 等第一次 PR 跑完 CI，再回来补 status check。

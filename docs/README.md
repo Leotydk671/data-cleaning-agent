@@ -4,24 +4,29 @@
 
 ## 先读
 
+- `development/00-project-handbook.md`：**给项目成员、评测人和指导老师的项目总手册**（项目内部文档，公开前需复核）：项目是什么、为什么这样设计、当前做到哪一步、数据组怎么进入。名词有解释，设计有理由和代价，状态分“已实现/未实现/明确不做”。第一次接触本项目先读这一份。
 - `concepts/00-start-here.md`：给人话版阅读路径、六个核心概念、现有文档问题和 A–F 的非工程解释。
-- `architecture/01-basic-architecture.md`：目标架构、组件分工、6 个领域工具 + `ask_user` / 13 算子、自主性档位、审批闭环、数据契约与名词表；顶部有“当前只实现 review/guarded、Pi 未接入”的状态说明。
+- `concepts/02-canonical-terms.md`：**命名与直觉相反的术语唯一权威表**；登记真实含义、直觉陷阱、代码位置和显示名，并规定“先改表、再改代码”。
+- `architecture/01-basic-architecture.md`：目标架构、组件分工、6 个领域工具 + `ask_user` / 13 算子、自主性档位、审批闭环、数据契约与名词表；顶部有“当前只实现两档、尚未接入真实 LLM”的状态说明；档位名见 `concepts/02-canonical-terms.md`。
 - `architecture/02-four-decisions-adversarial-review.md`：对四项已拍板决定的对抗分析：失败剧本、早期信号、缓解办法、跨决定矛盾和术语表。由 Opus 起草，Codex 按表格清洗场景整理。
 - `architecture/03-must-not-happen.md`：Agent 侧 fail-closed 安全不变量、临时数据视图、Plan v0 最小字段和首个 sprint 验收测试。
 - `architecture/04-agent-side-p0-gates.md`：Agent 侧 P0 封口：工具清单、预览后审批、服务端风险与证据、累计影响、内容注入、路径与版本边界。
-- `architecture/05-p0-implementation-status.md`：P0 安全内核与最小 CLI 的实现对照、66 项测试证据、已封口出口、残余风险和对外表述边界。读实现前先读这一页。
+- `architecture/05-p0-implementation-status.md`：P0 安全内核、Pi 桥与最薄 CLI 的实现对照、Python 95 / Node 29 项测试证据、已封口出口、残余风险和对外表述边界。读实现前先读这一页。
 - `architecture/06-node-and-runtime-layout.md`：Node 放项目内/用户级/系统级的差别、npm 缓存重定向、Agent 可见范围、未来桌面端打包影响。
 - `architecture/07-repository-and-release-layout.md`：代码仓库/私有数据仓库、`data.lock.json`、四个发布 profile、PyInstaller onedir、CI/PR 拒绝规则。
 - `evaluation/01-oracle-isolation.md`：oracle 隔离 S0–S3、当前机器约束、泄漏面清单、与数据组的最小数据契约和拍板事项。
 - `data-contract/01-dataset-bundle.md`：给数据组的最小打包规范：public/private 目录、`_rid`、`_split`、噪声日志、oracle 对齐和打包检查清单。
 - `data-contract/data-team-kit/README.md`：可直接交给数据组 Agent 执行的共享仓库手册；附 manifest 模板和独立校验器。
-- `operations/cli.md`：`dq` 命令、脚本格式、审批威胁模型和常见错误。
+- `operations/cli.md`：Python 管理 CLI 与 Pi 智能体 CLI、审批流程、回滚、事件日志、威胁模型和常见错误。
 - `operations/team-workflow.md`：四人代码协作、branch protection 的大白话、oracle 归属和最小数据交接流程。
 - `operations/open-decisions.md`：用户明确要求暂缓的三项决策（评测与分数可见性、任务定义、`_rid`/`_split`/噪声日志），以及重新评估的触发条件。
 - `research/consultation-01-synthesis.md`：外部审阅后的综合判断、必须修改项和待拍板事项。
 - `research/consultation-02-claude.md`：对外部模型阅读现有架构稿后的具体挑错记录。
 - `concepts/01-glossary-draft.md`：工程与实验名词的完整解释表，关键定义已校正。
 - `operations/ask-claude.md`：外部 Claude 咨询工具的用法、输出契约和故障处理。
+- `research/consultation-13-next-milestone.md`：Pi 接入前的下一步判断：两轮往返后定为“先做能力探针，再冻结协议”。
+- `worklog/2026-11-01.md`：当天完成项、证据和下一步；记录规则见 `worklog/README.md`。
+- `../agent/README.md`：Pi/TypeScript 侧的目录约定、不可动摇的约束和当前状态。
 
 ## 研究与学习
 
@@ -51,12 +56,14 @@
 
 | 目录 | 放什么 | 典型问题 |
 | :--- | :--- | :--- |
+| `development/` | 面向项目内部的项目总览、状态、协作与上手路径 | 这个项目是什么？现在到哪一步？新人怎么进入？ |
 | `architecture/` | 系统架构、进程边界、审批与自主性 | 这个系统由哪些部分组成？谁负责什么？ |
 | `concepts/` | 术语、Pi、A-lite、Node/Python 分工 | 这个名词是什么意思？为什么需要它？ |
 | `data-contract/` | 数据集接口、`_rid` / `_split`、噪声与 oracle | 数据组和智能体侧怎么对接？ |
 | `operations/` | CLI、运行、审批、故障排查 | 怎么跑？出问题看哪里？ |
 | `evaluation/` | 指标、评测隔离、baseline | 怎么判断清洗有效？ |
 | `research/` | 记忆、上下文、后续实验设想 | 以后想加什么？现在为什么不加？ |
+| `worklog/` | 按日期记录完成项、证据、失败尝试和下一步 | 上次做到哪了？为什么停在这里？ |
 
 ## 写作规则
 
@@ -65,3 +72,6 @@
 - oracle 内容只出现在评测文档，不进入 agent 可见文档。
 - 文档引用代码路径和接口名，不复制大段代码。
 - 同一事实只保留一个权威位置，其他地方用链接指向它。
+- 新术语或改名先改 `concepts/02-canonical-terms.md`：名字与直觉相反、与外部同名概念不同、或定义更窄的，必须写清“直觉陷阱”和代码位置。
+- 正文第一次出现反直觉术语时用“显示名（代码名）”，例如“风险分级档（`guarded`）”；不要只用英文字面词讲行为。
+- 反直觉行为必须有锁定测试；没有测试的术语约定视为未生效。

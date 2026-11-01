@@ -29,6 +29,24 @@ class HostControl:
     def __init__(self, workspace: Workspace):
         self.workspace = workspace
 
+    def status(self) -> dict[str, Any]:
+        """Read-only workspace state for a human-facing shell, never a model tool."""
+        versions = [
+            {
+                "version": item["version_id"],
+                "kind": item.get("kind"),
+                "parent": item.get("parent_version"),
+            }
+            for item in self.workspace.list_versions()
+        ]
+        return {
+            "workspace": str(self.workspace.root),
+            "dataset_id": self.workspace.dataset_id(),
+            "head": self.workspace.current_head(),
+            "versions": versions,
+            "event_count": len(self.workspace.events()),
+        }
+
     def _validated_preview(self, session: AgentSession, proposal_id: str) -> ValidatedPreview:
         proposal = session._proposal(proposal_id)
         preview_dir = safe_join(session.run_dir, f"previews/{proposal_id}")

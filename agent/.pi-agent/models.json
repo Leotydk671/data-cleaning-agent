@@ -1,0 +1,13 @@
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "mock": {
+      "baseUrl": "http://127.0.0.1:8765/v1",
+      "api": "openai-completions",
+      "apiKey": "dummy",
+      "models": [
+        { "id": "mock-1", "name": "Probe Mock", "reasoning": false, "input": ["text"], "contextWindow": 8192, "maxTokens": 1024 }
+      ]
+    }
+  }
+}

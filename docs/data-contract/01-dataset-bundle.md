@@ -78,6 +78,8 @@ private 目录的读取权限应只给评测方。当前推荐它根本不在 Ag
 
 ## 5. `_rid` 规则
 
+> **实现提醒（2026-11-01）**：Agent 侧内核当前在导入 CSV 时自行生成 int64 `_rid`（1..N），并拒绝输入里已有的 `_rid`。本节的字符串 `_rid` 是**数据侧契约草案**；合并前必须先按 [`../development/00-project-handbook.md`](../development/00-project-handbook.md) 第 11.5 节选定导入方案，不要假设当前 `dq init` 能直接吃带外部 `_rid` 的 public CSV。
+
 `_rid` 是行身份，不是物理行号。建议：
 
 1. 在注入噪声**之前**给每一行分配 `_rid`；

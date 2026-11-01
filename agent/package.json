@@ -1,0 +1,13 @@
+{
+  "name": "dq-agent",
+  "private": true,
+  "type": "module",
+  "description": "Pi host, dq extension and protocol fixtures for the data quality agent.",
+  "scripts": {
+    "test": "node --test \"test/**/*.test.ts\"",
+    "probe": "node probe/probe.mjs"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.4.0"
+  }
+}

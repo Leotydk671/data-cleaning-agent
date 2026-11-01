@@ -1,0 +1,340 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { CliEofError, runCli } from "../src/cli.ts";
+import { TOOL_NAMES } from "../src/manifest.ts";
+import { bridgeFor, makeWorkspace, pythonPath, setCellPlan, tempRoot } from "./helpers.ts";
+
+class MemoryWriter {
+  #chunks: string[] = [];
+  write(chunk: unknown): boolean {
+    this.#chunks.push(String(chunk));
+    return true;
+  }
+  text(): string {
+    return this.#chunks.join("");
+  }
+}
+
+type Answer = string | ((prompt: string, output: string) => string);
+
+function scriptedIO(answers: Answer[], isTTY = true) {
+  const stdout = new MemoryWriter();
+  const stderr = new MemoryWriter();
+  let index = 0;
+  const io = {
+    stdout,
+    stderr,
+    isTTY,
+    async readLine(prompt: string): Promise<string> {
+      if (!isTTY) throw new Error("readLine must not be called without a TTY");
+      stdout.write(prompt);
+      if (index >= answers.length) throw new CliEofError();
+      const answer = answers[index];
+      index += 1;
+      const value = typeof answer === "function" ? answer(prompt, stdout.text()) : answer;
+      stdout.write(value + "\n");
+      return value;
+    },
+    close() {},
+  };
+  return { io: io as any, stdout, stderr };
+}
+
+function sse(res, delta, finish = null) {
+  res.write("data: " + JSON.stringify({
+    id: "chatcmpl-cli",
+    object: "chat.completion.chunk",
+    created: 0,
+    model: "mock-1",
+    choices: [{ index: 0, delta, finish_reason: finish }],
+  }) + "\n\n");
+}
+
+function lastToolPayload(messages) {
+  const toolMessages = (messages || []).filter((message) => message.role === "tool");
+  if (!toolMessages.length) return { kind: "start", payload: null };
+  const content = toolMessages[toolMessages.length - 1].content;
+  try {
+    const payload = JSON.parse(content);
+    if (payload && Array.isArray(payload.sample)) return { kind: "inspect", payload };
+    if (payload && typeof payload.proposal_id === "string" && typeof payload.preview_hash === "string") {
+      return { kind: "propose", payload };
+    }
+    if (payload && typeof payload.proposal_id === "string" && typeof payload.version === "string") {
+      return { kind: "commit", payload };
+    }
+  } catch {
+    // An error tool result is a terminal state for this test model.
+  }
+  return { kind: "error", payload: String(content) };
+}
+
+function nextToolCall(kind, payload) {
+  if (kind === "start") {
+    return {
+      id: "call_cli_inspect",
+      type: "function",
+      function: { name: "inspect", arguments: JSON.stringify({ columns: null, limit: 2 }) },
+    };
+  }
+  if (kind === "inspect") {
+    return {
+      id: "call_cli_propose",
+      type: "function",
+      function: {
+        name: "propose_plan",
+        arguments: JSON.stringify({ plan: setCellPlan(payload.version) }),
+      },
+    };
+  }
+  if (kind === "propose") {
+    return {
+      id: "call_cli_commit",
+      type: "function",
+      function: {
+        name: "commit_plan",
+        arguments: JSON.stringify({ proposal_id: payload.proposal_id }),
+      },
+    };
+  }
+  return null;
+}
+
+function startScriptedModel() {
+  const requests: any[] = [];
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      if (req.method !== "POST") {
+        res.writeHead(200).end("ok");
+        return;
+      }
+      const payload = JSON.parse(body);
+      requests.push(payload);
+      const state = lastToolPayload(payload.messages || []);
+      const call = nextToolCall(state.kind, state.payload);
+      if (payload.stream === false) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          id: "chatcmpl-cli",
+          object: "chat.completion",
+          created: 0,
+          model: "mock-1",
+          choices: [{
+            index: 0,
+            message: call
+              ? { role: "assistant", content: null, tool_calls: [call] }
+              : { role: "assistant", content: state.kind === "error" ? "Stopped after rejection." : "Done." },
+            finish_reason: call ? "tool_calls" : "stop",
+          }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        }));
+        return;
+      }
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache",
+        connection: "keep-alive",
+      });
+      if (call) {
+        sse(res, { role: "assistant", content: null, tool_calls: [{ index: 0, ...call }] });
+        sse(res, {}, "tool_calls");
+      } else {
+        sse(res, { role: "assistant", content: state.kind === "error" ? "Stopped after rejection." : "Done." });
+        sse(res, {}, "stop");
+      }
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+  });
+  return new Promise<{ server; port: number; requests: any[] }>((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      resolve({ server, port: (server.address() as any).port, requests });
+    });
+  });
+}
+
+function makeAgentDir(t, port: number): string {
+  const agentDir = mkdtempSync(join(tempRoot, "cli-agent-"));
+  t.after(() => rmSync(agentDir, { recursive: true, force: true }));
+  writeFileSync(join(agentDir, "models.json"), JSON.stringify({
+    providers: {
+      mock: {
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        api: "openai-completions",
+        apiKey: "dummy",
+        models: [{
+          id: "mock-1",
+          name: "CLI Mock",
+          reasoning: false,
+          input: ["text"],
+          contextWindow: 8192,
+          maxTokens: 1024,
+        }],
+      },
+    },
+  }), "utf8");
+  writeFileSync(join(agentDir, "auth.json"), "{}\n", "utf8");
+  return agentDir;
+}
+
+function cliArgs(workspace: string, agentDir: string, extra: string[]) {
+  return [
+    "--workspace", workspace,
+    "--agent-dir", agentDir,
+    "--python", pythonPath,
+    "--model", "mock/mock-1",
+    "--mode", "review",
+    ...extra,
+  ];
+}
+
+function auditText(workspace: string): string {
+  const directory = join(workspace, ".state", "agent-cli");
+  const files = readdirSync(directory).filter((name) => name.endsWith(".jsonl"));
+  assert.equal(files.length, 1);
+  return readFileSync(join(directory, files[0]), "utf8");
+}
+
+const approveWithShownPrefix: Answer = (prompt) => {
+  const match = /前 6 位 ([0-9a-f]{6})/.exec(prompt);
+  assert.ok(match, "approval prompt must show the hash prefix: " + prompt);
+  return match[1];
+};
+
+test("CLI refuses to start without a TTY instead of skipping approval", async (t) => {
+  const { workspace } = makeWorkspace(t);
+  const { io, stderr } = scriptedIO([], false);
+  const code = await runCli(cliArgs(workspace, join(tempRoot, "unused-agent"), ["--task", "inspect"]), { io });
+  assert.equal(code, 2);
+  assert.match(stderr.text(), /tty_required/);
+});
+
+test("rejecting the proposal leaves HEAD and the version store unchanged", async (t) => {
+  const { workspace } = makeWorkspace(t);
+  const before = bridgeFor(workspace, "review");
+  const statusBefore = await before.workspaceStatus();
+  const mock = await startScriptedModel();
+  t.after(() => mock.server.close());
+  const agentDir = makeAgentDir(t, mock.port);
+  const { io, stdout } = scriptedIO(["n"]);
+
+  const code = await runCli(cliArgs(workspace, agentDir, ["--once", "--task", "clean the note column"]), { io });
+  assert.equal(code, 0, stdout.text());
+  assert.match(stdout.text(), /已拒绝/);
+
+  const after = bridgeFor(workspace, "review");
+  const statusAfter = await after.workspaceStatus();
+  assert.equal(statusAfter.head, statusBefore.head);
+  assert.equal(statusAfter.versions.length, 1);
+  const modelTools = mock.requests[0].tools.map((tool) => tool.function.name).sort();
+  assert.deepEqual(modelTools, [...TOOL_NAMES].sort());
+  assert.match(auditText(workspace), /"decision":"rejected"/);
+});
+
+test("a wrong hash prefix is also a rejection", async (t) => {
+  const { workspace } = makeWorkspace(t);
+  const before = bridgeFor(workspace, "review");
+  const statusBefore = await before.workspaceStatus();
+  const mock = await startScriptedModel();
+  t.after(() => mock.server.close());
+  const agentDir = makeAgentDir(t, mock.port);
+  const { io, stdout } = scriptedIO(["000000"]);
+
+  const code = await runCli(cliArgs(workspace, agentDir, ["--once", "--task", "clean the note column"]), { io });
+  assert.equal(code, 0, stdout.text());
+  assert.match(stdout.text(), /已拒绝/);
+
+  const statusAfter = await bridgeFor(workspace, "review").workspaceStatus();
+  assert.equal(statusAfter.head, statusBefore.head);
+  assert.equal(statusAfter.versions.length, 1);
+});
+
+test("approval commits, then the human /revert command restores HEAD", async (t) => {
+  const { workspace } = makeWorkspace(t);
+  const initial = await bridgeFor(workspace, "review").workspaceStatus();
+  const mock = await startScriptedModel();
+  t.after(() => mock.server.close());
+  const agentDir = makeAgentDir(t, mock.port);
+  const { io, stdout } = scriptedIO([
+    approveWithShownPrefix,
+    `/revert ${initial.head}`,
+    initial.head,
+    "/quit",
+  ]);
+
+  const code = await runCli(cliArgs(workspace, agentDir, ["--task", "clean the note column"]), { io });
+  assert.equal(code, 0, stdout.text());
+  assert.match(stdout.text(), /已记录批准/);
+  assert.match(stdout.text(), /已回滚到/);
+
+  const bridge = bridgeFor(workspace, "review");
+  const statusAfter = await bridge.workspaceStatus();
+  assert.equal(statusAfter.head, initial.head);
+  assert.equal(statusAfter.versions.length, 2);
+  const inspected = await bridge.callTool("inspect", { columns: null, limit: 1 });
+  assert.equal(inspected.sample[0].note, "x");
+  const log = auditText(workspace);
+  assert.match(log, /"decision":"approved"/);
+  assert.match(log, /"type":"host.revert"/);
+});
+test("an approved commit passes verify before any revert", async (t) => {
+  const { workspace } = makeWorkspace(t);
+  const initial = await bridgeFor(workspace, "review").workspaceStatus();
+  const mock = await startScriptedModel();
+  t.after(() => mock.server.close());
+  const agentDir = makeAgentDir(t, mock.port);
+  const { io, stdout } = scriptedIO([approveWithShownPrefix, "/quit"]);
+
+  const code = await runCli(cliArgs(workspace, agentDir, ["--task", "clean the note column"]), { io });
+  assert.equal(code, 0, stdout.text());
+  assert.match(stdout.text(), /已记录批准/);
+
+  const bridge = bridgeFor(workspace, "review");
+  const status = await bridge.workspaceStatus();
+  assert.notEqual(status.head, initial.head);
+  assert.equal(status.versions.length, 2);
+
+  const verified = await bridge.callTool("verify", {
+    assertions: [
+      { kind: "unique", columns: ["id"] },
+      { kind: "no_nulls", columns: ["note"] },
+      { kind: "row_count_leq", value: 2 },
+    ],
+  }) as any;
+  assert.equal(verified.version, status.head);
+  assert.equal(verified.ok, true, JSON.stringify(verified));
+  assert.deepEqual(verified.results.map((item) => item.ok), [true, true, true]);
+  assert.equal(verified.oracle_visible, false);
+});
+function startFailingModel(status = 401) {
+  const server = http.createServer((req, res) => {
+    req.resume();
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "mock model unavailable", type: "invalid_request_error" } }));
+  });
+  return new Promise<{ server; port: number }>((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve({ server, port: (server.address() as any).port }));
+  });
+}
+
+test("--once exits non-zero when the model turn fails", async (t) => {
+  const { workspace } = makeWorkspace(t);
+  const mock = await startFailingModel();
+  t.after(() => mock.server.close());
+  const agentDir = makeAgentDir(t, mock.port);
+  const before = await bridgeFor(workspace, "review").workspaceStatus();
+  const { io, stdout, stderr } = scriptedIO([]);
+
+  const code = await runCli(cliArgs(workspace, agentDir, ["--once", "--task", "inspect"]), { io });
+  assert.equal(code, 1, stdout.text() + stderr.text());
+  assert.match(stderr.text(), /模型本轮失败/);
+
+  const after = await bridgeFor(workspace, "review").workspaceStatus();
+  assert.equal(after.head, before.head);
+  assert.equal(after.versions.length, 1);
+});
