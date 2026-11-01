@@ -5,6 +5,8 @@
 > 目的：把 `02` 的对抗分析和 `03` 的 fail-closed 不变量，收敛成一组**不能靠模型自觉、不能靠提示词、必须由代码或宿主强制**的出口封堵。
 
 > 实现对照、测试命令、仍未封住的风险见 `05-p0-implementation-status.md`。本文保留目标规则；凡与已实现行为不一致处，以 `05` 的“已实现/未实现”表为准。
+>
+> 名词提醒：`review` 比 `guarded` 更严。档位名、显示名与直觉陷阱见 [`../concepts/02-canonical-terms.md`](../concepts/02-canonical-terms.md) 第 1 节。
 
 ## 0. 一句话结论
 

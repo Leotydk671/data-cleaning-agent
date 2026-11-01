@@ -15,13 +15,13 @@ Python 安全内核和最小 `dq` CLI 已经可以完成“探查 → 提案 →
 当前有一个可调用的 Python 核心和一个文本/JSON CLI，还没有 Pi 窗口或桌面端：
 
 1. `Workspace.create()` 读取 CSV，复制输入、计算哈希、建立 base 版本并写 `INIT` 事件；
-2. `AgentSession` 以 `review` 或 `guarded` 模式探查和提出计划；
+2. `AgentSession` 以逐提案审批档（`review`）或风险分级档（`guarded`）模式探查和提出计划（档位定义见 [`concepts/02-canonical-terms.md`](../concepts/02-canonical-terms.md) 第 1 节）；
 3. `propose_plan()` 在 run 的影子目录执行预览，生成真实 diff、风险、影响和 `preview_hash`；
 4. `HostControl` 生成审批摘要、批准、批准并提交，或把 HEAD 移回祖先版本；
 5. `commit_plan()` 重新执行计划、核对预览哈希、检查审批 token，再原子写入不可变版本；
 6. `verify()` 对当前版本或指定版本做结构化断言；
 7. `dq init/status/propose/diff/approve/commit/verify` 走 worker JSON 请求路径；`approve` 只接受 TTY 并要求输入预览哈希前缀；
-8. 测试入口是 pytest，当前结果为 **66 passed**。
+8. 测试入口是 pytest，当前结果为 **88 passed**。
 
 模型能看到的领域工具是：
 
@@ -40,6 +40,7 @@ Python 安全内核和最小 `dq` CLI 已经可以完成“探查 → 提案 →
 
 | 出口 | 已实现的做法 | 主要代码 | 对应测试 |
 | :--- | :--- | :--- | :--- |
+| 档位名被误解、文档与代码漂移 | `review` 恒审批、`guarded` 低风险自动提交，由锁定测试固定；术语表登记直觉陷阱 | `session.py`、`docs/concepts/02-canonical-terms.md` | `test_mode_semantics.py`（5 条） |
 | 模型调用 shell、任意文件、网络或 `revert` | 模型工具清单固定为 6 个领域工具；`handle_request` 拒绝清单外工具；`revert` 只在 `HostControl` | `contracts.py`、`worker.py`、`host.py` | `test_revert_is_host_only_and_ancestor_only`、`test_t9_paths_and_tool_inventory_are_closed` |
 | 模型携带审批 token 自我批准 | 模型请求 schema 不接受 `approval_token`；token 只走宿主 commit 路径 | `worker.py`、`host.py`、`session.py` | `test_model_request_cannot_carry_an_approval_token` |
 | 人批准的是模型写的说明，不是实际影响 | `propose_plan` 在影子目录执行并计算 diff；审批绑定 preview、提案、基础版本、输入、策略、引擎和 operator set | `session.py` | `test_review_requires_kernel_generated_approval`、`test_approval_expiry_and_single_use` |
@@ -71,7 +72,7 @@ python -m compileall -q src tests
 python -m pytest -q
 ```
 
-最近一次结果：**66 passed**。只有一个 pyarrow 的 `DatetimeTZBlock` 弃用警告，不影响本轮的 fail-closed 断言。
+最近一次结果：**88 passed**（含 5 条档位语义锁定测试）。只有一个 pyarrow 的 `DatetimeTZBlock` 弃用警告，不影响本轮的 fail-closed 断言。
 
 ## 4. 仍然没有封住的风险
 

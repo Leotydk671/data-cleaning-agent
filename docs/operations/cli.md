@@ -33,6 +33,8 @@ dq --workspace .dq status
 
 本轮没有 CLI 级 `revert`、`publish` 或 `auto`。
 
+> `--mode` 的两个值字面直觉与行为相反：`review` 是最严的逐提案审批档，`guarded` 是较松的风险分级档。权威定义见 [`concepts/02-canonical-terms.md`](../concepts/02-canonical-terms.md) 第 1 节；不要按字面猜。
+
 ## 3. 脚本格式
 
 脚本是给测试和 mock 模型用的固定工具调用序列。它必须走 worker 的 JSON 路径，不能直接调用 Python 函数。

@@ -30,14 +30,15 @@
 - **好处**：一次调用崩了不会拖垮宿主，状态都落盘，容易复现。
 - **重要纠正**：这不是 OS 级沙箱。Python 子进程仍有当前用户的文件权限。安全靠三件事：不注册 shell/文件工具、工具只接受版本号而不是任意路径、oracle 不放在 Agent 可达目录。
 
-### 2.3 Proposal、Plan、Commit、Version
+### 2.3 Plan、Preview、Proposal、Commit、Version
 
-- **Proposal**：模型的“修改意见稿”，说明要改什么、为什么改、影响多少行。
-- **Plan**：把 proposal 整理成可执行的步骤列表，并计算指纹 `plan_hash`。
+- **Plan**：模型写的“施工图”——要改哪些列、用什么算子、作用于哪些 `_rid`，以及证据引用。
+- **Preview**：系统在影子目录里按 plan 试跑一遍，得到的实际差异、影响行数和哈希；还没有动正式数据。
+- **Proposal**：把 plan、preview、风险、影响和“是否需要审批”捆在一起的档案，有 `proposal_id`。人批准的是它。
 - **Commit**：正式执行 plan，生成新版本。只有 commit 才算真正改了数据。
 - **Version**：每次 commit 生成一个不可变快照，例如 `v0001`、`v0002`。`HEAD` 是当前指向哪个版本的指针。
 
-类比：proposal 是施工图，plan 是盖章后的施工图，commit 是施工并归档，version 是每次施工后的照片。
+类比：plan 是施工图，preview 是试搭出来的样板，proposal 是连同样板、预算和风险一起装订的档案袋，commit 是正式施工，version 是每次施工后的照片。三者的精确区别见 `02-canonical-terms.md` 第 2 节。
 
 ### 2.4 `expected_version` 与 `plan_hash`
 
@@ -74,7 +75,7 @@
 | 阻塞实验 | `_rid` 由 ingest 分配，但数据组做 oracle 行映射时 ingest 还没运行 | 两边行号对不上，cell 级指标会静默算错 |
 | 阻塞实验 | `_split` 既说 ingest 按 8:2 分，又说等数据组确认，还没说重复行怎么继承 split | 注入的重复行可能跨 train/test，造成泄漏 |
 | 阻塞实验 | test 是否允许被清洗没有定义，eval 又只读 `published/` | 不同 run 的 test 集不同；批量实验还要每个 run 人工 publish |
-| 阻塞实验 | 无 TTY 时 review/guarded 会停住 | 三档自主性只有 auto 能产出数据，无法比较 |
+| 阻塞实验 | 无 TTY 时，需要审批的步骤在 `review` / `guarded` 下都会停住（`review` 每步都停，`guarded` 高风险才停） | 三档自主性只有 auto 能产出数据，无法比较 |
 | 【已修】阻塞实现 | proposal 存储在 run 目录，绑定 plan/preview/base/input/policy/engine；审批绑定 preview 哈希并单次使用 | 已防止“批准 A、执行 B”；详见 `architecture/05-p0-implementation-status.md` |
 | 【部分已修】阻塞实现 | policy 的影响阈值已可计算，但 200/2000 仍是未实验校准的默认值；证据生成器未覆盖所有算子 | 不能宣称阈值已经安全，仍需真实数据实验 |
 | 【已修】会误导 | 领域工具是 6 个，加 `ask_user` 共 7 个模型可见入口；`revert`、审批、`publish` 属于宿主/人类 | 工具清单已与代码一致 |
@@ -100,7 +101,7 @@
 2. `docs/architecture/01-basic-architecture.md` 第 1–4 节，看故事和组件。
 3. 同文第 5–7 节，看 6 个领域工具 + `ask_user`、审批和当前两档自主性；`auto` 是未启用的设计目标。
 4. 同文第 9 节，看版本、split 和数据存储。
-5. `docs/concepts/01-glossary-draft.md`，遇到工程名词时查表。
+5. `docs/concepts/01-glossary-draft.md`，遇到工程名词时查表；凡名字与直觉相反（`review`/`guarded`、plan/proposal/preview），以 `docs/concepts/02-canonical-terms.md` 为准。
 6. `docs/research/consultation-02-claude.md`，看外部审阅对文档的具体挑错。
 
 第 8、10–13 节可以在需要查 Node/Python 分工、名词和自检题时再读。Python 安全内核已经开始写；先读 `architecture/05-p0-implementation-status.md` 区分已实现与设计稿，再决定是否读 `src/dq_core/`。

@@ -145,6 +145,7 @@ build/venv/Scripts/pyinstaller --clean --noconfirm dq_core.spec
 
 - `.conda` 创建成功：Python 3.12.16、numpy 1.26.4、pandas 2.2.3、pyarrow 14.0.2；
 - 该环境 **66 passed**；
+- 2026-11-01 复测：同一环境 **88 passed**（新增桥接 17 条、档位语义 5 条）；
 - `.conda` 约 1.5 GB，`.conda-pkgs` 约 1.9 GB；
 - conda 会警告“Unable to register environment”，因为 `%USERPROFILE%\.conda\environments.txt` 不可写；不影响直接用 `.conda\python.exe`；
 - `conda activate ./.conda` 可能找不到该环境，脚本和文档统一用绝对路径 `.conda\python.exe`。

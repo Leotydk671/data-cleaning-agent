@@ -4,6 +4,8 @@
 > 目标：把“代码合并”“数据交接”“oracle 保密”三件事分开，避免把测试答案带进 Agent 机器。
 
 > 数据组要实际执行时，直接使用 `../data-contract/data-team-kit/README.md`。
+>
+> 名词提醒：本文中的 review 指 GitHub PR 的“审阅”动作，不是智能体的自主性模式 `review`。模式名与直觉相反，权威定义见 [`concepts/02-canonical-terms.md`](../concepts/02-canonical-terms.md) 第 1 节。
 
 ## 1. 角色
 
