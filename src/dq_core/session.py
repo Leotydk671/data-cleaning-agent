@@ -13,9 +13,11 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from .approval_view import build_approval_view
 from .contracts import EVIDENCE_ID, ENGINE_VERSION, GENERATED_EVIDENCE_KINDS, OPS, OPSET_VERSION, PROPOSAL_ID, PROTOCOL_VERSION, require_exact_keys, validate_plan
 from .dates import analyze_date_format
 from .errors import fail
+from .model_view import build_model_view
 from .ops import run_plan
 from .table import DataState, diff_frames, table_hash, write_parquet
 from .util import atomic_write_json, file_lock, read_json, safe_join, safe_text, sha256_file, sha256_json, sha256_text, utc_now, utc_now_iso
@@ -633,18 +635,30 @@ class AgentSession:
             if temp_dir.exists():
                 shutil.rmtree(temp_dir, ignore_errors=True)
         atomic_write_json(self.run_dir / "proposals" / f"{proposal_id}.json", proposal)
+        approval_summary = HostApprovalBroker(self.workspace).summary(proposal)
+        proposal_summary_sha256 = sha256_json(approval_summary)
+        approval_view = build_approval_view(
+            proposal,
+            run_id=self.run_id,
+            dataset_id=self.workspace.dataset_id(),
+            proposal_summary_sha256=proposal_summary_sha256,
+        )
         return {
             "proposal_id": proposal_id,
             "plan_hash": plan_hash,
             "preview_hash": preview_hash,
             "base_version": head,
+            "dataset_id": self.workspace.dataset_id(),
+            "proposal_summary_sha256": proposal_summary_sha256,
             "risk": risk,
             "needs_approval": needs_approval,
             "impact": impact,
             "step_summary": step_stats,
             "diff_summary": diff_summary,
             "flags": flags,
-            "approval_summary": HostApprovalBroker(self.workspace).summary(proposal),
+            "approval_summary": approval_summary,
+            "approval_view": approval_view,
+            "model_view": build_model_view(proposal, approval_view),
             "untrusted_content": True,
         }
 

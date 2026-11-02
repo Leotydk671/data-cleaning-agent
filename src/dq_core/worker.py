@@ -28,7 +28,7 @@ def validate_envelope(payload: Any) -> dict[str, Any]:
 
 
 def handle_request(payload: Any, session: AgentSession) -> dict[str, Any]:
-    """Model-facing entry point. It must never receive a human approval token."""
+    """Model-facing entry point. The model has no commit verb and receives no approval token."""
     request = validate_envelope(payload)
     args = request["args"]
     tool = request["tool"]
@@ -44,9 +44,7 @@ def handle_request(payload: Any, session: AgentSession) -> dict[str, Any]:
     elif tool == "propose_plan":
         require_exact_keys(args, {"plan"}, "propose_plan args")
         result = session.propose_plan(args.get("plan"))
-    elif tool == "commit_plan":
-        require_exact_keys(args, {"proposal_id"}, "commit_plan args")
-        result = session.commit_plan(args.get("proposal_id"))
+
     elif tool == "verify":
         require_exact_keys(args, {"assertions", "version"}, "verify args")
         result = session.verify(assertions=args.get("assertions"), version=args.get("version"))

@@ -132,6 +132,25 @@ def display_cell(value: Any) -> str:
     return safe_text(canonical_cell(value), limit=120)
 
 
+def typed_cell(value: Any, limit: int = 200) -> dict[str, Any]:
+    """Describe one cell without terminal escaping; the UI owns presentation."""
+    if value is None or pd.isna(value):
+        return {"type": "null", "text": None, "trunc": False}
+    if isinstance(value, bool):
+        return {"type": "bool", "text": "true" if value else "false", "trunc": False}
+    if isinstance(value, (int, float, decimal.Decimal)) and not isinstance(value, bool):
+        rendered = canonical_cell(value) or ""
+        return {"type": "number", "text": rendered, "trunc": False}
+    if isinstance(value, (dt.datetime, dt.date, pd.Timestamp)):
+        rendered = canonical_cell(value) or ""
+        return {"type": "datetime", "text": rendered, "trunc": False}
+    rendered = str(value)
+    truncated = len(rendered) > limit
+    if truncated:
+        rendered = rendered[:limit]
+    return {"type": "string", "text": rendered, "trunc": truncated}
+
+
 def diff_frames(before: pd.DataFrame, after: pd.DataFrame, max_records: int = 20_000) -> tuple[pa.Table, dict[str, Any]]:
     before_index = before.set_index("_rid", drop=False)
     after_index = after.set_index("_rid", drop=False)
@@ -146,14 +165,31 @@ def diff_frames(before: pd.DataFrame, after: pd.DataFrame, max_records: int = 20
     added_columns = sorted(set(after_columns) - set(before_columns))
 
     records: list[dict[str, Any]] = []
+    typed_sample: list[dict[str, Any]] = []
+
+    def remember_typed(kind: str, rid: Any, column: Any, before_value: Any, after_value: Any) -> None:
+        if len(typed_sample) >= 7:
+            return
+        typed_sample.append({
+            "kind": kind,
+            "rid": int(rid) if isinstance(rid, int) else None,
+            "column": column,
+            "before_typed": typed_cell(before_value),
+            "after_typed": typed_cell(after_value),
+        })
+
     for rid in removed[:max_records]:
         records.append({"kind": "row_removed", "rid": rid, "column": None, "before": "<row>", "after": None})
+        remember_typed("row_removed", rid, None, "<row>", None)
     for rid in added[:max_records]:
         records.append({"kind": "row_added", "rid": rid, "column": None, "before": None, "after": "<row>"})
+        remember_typed("row_added", rid, None, None, "<row>")
     for column in removed_columns:
         records.append({"kind": "column_removed", "rid": None, "column": column, "before": "<column>", "after": None})
+        remember_typed("column_removed", None, column, "<column>", None)
     for column in added_columns:
         records.append({"kind": "column_added", "rid": None, "column": column, "before": None, "after": "<column>"})
+        remember_typed("column_added", None, column, None, "<column>")
 
     changed_cells = 0
     change_inventory: Counter[tuple[str, str, str]] = Counter()
@@ -166,10 +202,13 @@ def diff_frames(before: pd.DataFrame, after: pd.DataFrame, max_records: int = 20
             right_series = right[column]
             different = ~(left_series.eq(right_series) | (left_series.isna() & right_series.isna()))
             for rid in left_series.index[different]:
-                before_value = display_cell(left_series.loc[rid])
-                after_value = display_cell(right_series.loc[rid])
+                raw_before = left_series.loc[rid]
+                raw_after = right_series.loc[rid]
+                before_value = display_cell(raw_before)
+                after_value = display_cell(raw_after)
                 change_inventory[(column, before_value, after_value)] += 1
                 changed_cells += 1
+                remember_typed("cell_changed", int(rid), column, raw_before, raw_after)
                 if len(records) < max_records:
                     records.append({
                         "kind": "cell_changed",
@@ -197,6 +236,8 @@ def diff_frames(before: pd.DataFrame, after: pd.DataFrame, max_records: int = 20
         "rows_after": int(len(after)),
         "cells_before": int(len(before) * len(before_columns)),
         "cells_after": int(len(after) * len(after_columns)),
+        "columns_before": len(before_columns),
+        "columns_after": len(after_columns),
         "rows_removed": len(removed),
         "rows_added": len(added),
         "columns_removed": removed_columns,
@@ -204,6 +245,7 @@ def diff_frames(before: pd.DataFrame, after: pd.DataFrame, max_records: int = 20
         "changed_cells": changed_cells,
         "truncated": truncated,
         "sample": records[:40],
+        "sample_typed": typed_sample,
         "change_inventory": [
             {"column": column, "before": before_value, "after": after_value, "count": count}
             for (column, before_value, after_value), count in inventory_items[:inventory_limit]

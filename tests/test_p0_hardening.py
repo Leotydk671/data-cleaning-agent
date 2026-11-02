@@ -131,7 +131,7 @@ def test_proposal_and_evidence_identifiers_cannot_escape(tmp_path: Path) -> None
         "tool": "commit_plan",
         "args": {"proposal_id": "../outside"},
     }
-    assert_code("invalid_proposal_id", lambda: handle_request(request, session))
+    assert_code("unknown_tool", lambda: handle_request(request, session))
 
     evidence_id = session.profile(keys=["k"])["evidence_ids"]["duplicates"]
     assert_code("invalid_evidence", lambda: session._evidence(["../../outside"]))
@@ -356,8 +356,8 @@ def test_model_request_cannot_carry_an_approval_token(tmp_path: Path) -> None:
     request = {
         "protocol_version": "dq.worker.v1",
         "request_id": "r1",
-        "tool": "commit_plan",
-        "args": {"proposal_id": proposal["proposal_id"], "approval_token": "apr_" + "0" * 48},
+        "tool": "propose_plan",
+        "args": {"plan": set_cell_plan(workspace), "approval_token": "apr_" + "0" * 48},
     }
     assert_code("unknown_field", lambda: handle_request(request, session))
 

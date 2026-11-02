@@ -1,0 +1,278 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Mapping
+
+
+VIEW_SCHEMA_VERSION = 1
+TEXT_LIMIT = 200
+
+
+@dataclass(frozen=True)
+class ViewLimits:
+    reasons: int = 20
+    warnings: int = 20
+    steps: int = 20
+    changes: int = 7
+    columns: int = 50
+    by_column: int = 20
+
+
+_FLAG_MESSAGES = {
+    "text_normalization_merges_values": "文本标准化把原本不同的写法合并成了同一个值，可能改变分组或统计语义。",
+    "semantic_mapping_requires_approval": "类别映射会改变取值的语义，必须人工确认。",
+    "missing_standardization_requires_approval": "缺失值标准化会改变哪些值被视为数据，必须人工确认。",
+    "literal_write_requires_approval": "直接写入常量没有独立证据支撑，必须人工确认。",
+    "date_format_uncertain": "日期格式仍有无法确定的解释，自动解析可能改变日期含义。",
+    "date_order_ambiguous": "日期中的日和月顺序未消歧，解析结果可能整体颠倒。",
+    "date_format_mixed": "部分日期只符合另一种日/月顺序，当前格式可能不适用于整列。",
+    "date_values_unparsed": "部分日期无法按声明格式解析，转换可能留下空值或错误值。",
+    "date_coverage_incomplete": "日期格式证据没有覆盖所有非空值。",
+    "category_unmapped": "部分类别没有显式映射，处理方式可能不符合预期。",
+}
+
+
+def _text(value: Any, limit: int = TEXT_LIMIT) -> tuple[str | None, bool]:
+    if value is None:
+        return None, False
+    rendered = str(value)
+    if len(rendered) <= limit:
+        return rendered, False
+    return rendered[:limit], True
+
+
+def _string(value: Any, limit: int = TEXT_LIMIT) -> str:
+    rendered, _ = _text(value, limit)
+    return rendered or ""
+
+
+def _typed(value: Any) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        text, truncated = _text(value)
+        return {"type": "string", "text": text, "trunc": truncated}
+    kind = value.get("type")
+    if kind not in {"string", "number", "bool", "datetime", "null"}:
+        kind = "string"
+    if kind == "null":
+        return {"type": "null", "text": None, "trunc": False}
+    text, truncated = _text(value.get("text"))
+    return {"type": kind, "text": text, "trunc": truncated or bool(value.get("trunc", False))}
+
+
+def _step_summary(step: Mapping[str, Any]) -> str:
+    op = str(step.get("op", "unknown"))
+    params = step.get("params") if isinstance(step.get("params"), Mapping) else {}
+    if op == "cast_type":
+        return "转换为 " + _string(params.get("to"), 40)
+    if op == "standardize_missing":
+        return "标准化缺失值"
+    if op == "normalize_text":
+        operations = params.get("operations") if isinstance(params.get("operations"), list) else []
+        labels = {
+            "trim": "去首尾空格",
+            "collapse_whitespace": "合并连续空白",
+            "lower": "转小写",
+            "upper": "转大写",
+        }
+        rendered = [labels.get(str(item), _string(item, 24)) for item in operations]
+        return " + ".join(item for item in rendered if item) or "文本标准化"
+    if op == "parse_datetime":
+        return "按 " + _string(params.get("format"), 40) + " 解析日期"
+    if op == "map_categories":
+        mapping = params.get("mapping") if isinstance(params.get("mapping"), Mapping) else {}
+        return f"映射 {len(mapping)} 个类别"
+    if op == "convert_unit":
+        return f"单位换算（乘以 {_string(params.get('factor'), 32)}）"
+    if op == "fill_constant":
+        return "填充常量"
+    if op == "set_cell":
+        return "写入指定值"
+    if op == "drop_duplicates":
+        return "按指定键去重"
+    if op == "drop_rows":
+        return "删除匹配行"
+    if op == "drop_column":
+        return "删除列"
+    if op == "add_flag":
+        return "新增标记列"
+    return op
+
+
+def _step_rows(proposal: Mapping[str, Any], limits: ViewLimits) -> tuple[list[dict[str, Any]], int]:
+    entries: list[dict[str, Any]] = []
+    source = proposal.get("step_summary")
+    if not isinstance(source, list):
+        return entries, 0
+    for step in source[: limits.steps]:
+        if not isinstance(step, Mapping):
+            continue
+        diff = step.get("diff") if isinstance(step.get("diff"), Mapping) else {}
+        params = step.get("params") if isinstance(step.get("params"), Mapping) else {}
+        evidence = step.get("evidence_ids") if isinstance(step.get("evidence_ids"), list) else []
+        entries.append({
+            "step_id": _string(step.get("step_id"), 120),
+            "column": _text(params.get("column"), 120)[0],
+            "op": _string(step.get("op"), 80),
+            "summary": _text(_step_summary(step), 160)[0],
+            "changed_cells": int(diff.get("changed_cells", 0) or 0),
+            "evidence_ids": [_string(item, 120) for item in evidence[:20]],
+        })
+    return entries, max(0, len(source) - len(entries))
+
+
+def _flag_rows(proposal: Mapping[str, Any], limit: int) -> tuple[list[dict[str, Any]], int]:
+    source = proposal.get("flags")
+    if not isinstance(source, list):
+        return [], 0
+    rows: list[dict[str, Any]] = []
+    for flag in source[:limit]:
+        if not isinstance(flag, Mapping):
+            continue
+        code = _string(flag.get("code"), 120)
+        step_id = flag.get("step_id")
+        rows.append({
+            "code": code,
+            "message": _text(_FLAG_MESSAGES.get(code, flag.get("message", code)), TEXT_LIMIT)[0],
+            "step_id": _text(step_id, 120)[0] if step_id is not None else None,
+        })
+    return rows, max(0, len(source) - len(rows))
+
+
+def _changes(proposal: Mapping[str, Any], limits: ViewLimits) -> tuple[dict[str, Any], int]:
+    source = proposal.get("step_summary")
+    candidates: list[list[dict[str, Any]]] = []
+    total_events = 0
+    if isinstance(source, list):
+        for step in source:
+            if not isinstance(step, Mapping):
+                continue
+            diff = step.get("diff") if isinstance(step.get("diff"), Mapping) else {}
+            changed = int(diff.get("changed_cells", 0) or 0)
+            total_events += changed
+            sample = diff.get("sample_typed")
+            if not isinstance(sample, list):
+                sample = diff.get("sample") if isinstance(diff.get("sample"), list) else []
+            queue: list[dict[str, Any]] = []
+            for record in sample:
+                if not isinstance(record, Mapping):
+                    continue
+                before = record.get("before_typed") if isinstance(record.get("before_typed"), Mapping) else record.get("before")
+                after = record.get("after_typed") if isinstance(record.get("after_typed"), Mapping) else record.get("after")
+                queue.append({
+                    "step_id": _string(step.get("step_id"), 120),
+                    "row_id": record.get("rid") if isinstance(record.get("rid"), int) else None,
+                    "column": _text(record.get("column"), 120)[0],
+                    "before": _typed(before),
+                    "after": _typed(after),
+                })
+            if queue and changed:
+                candidates.append(queue)
+
+    shown: list[dict[str, Any]] = []
+    if len(candidates) > limits.changes:
+        for queue in candidates[: limits.changes]:
+            shown.append(queue[0])
+    else:
+        index = 0
+        while len(shown) < limits.changes:
+            added = False
+            for queue in candidates:
+                if index < len(queue) and len(shown) < limits.changes:
+                    shown.append(queue[index])
+                    added = True
+            if not added:
+                break
+            index += 1
+    omitted = max(0, total_events - len(shown))
+    return {"shown": shown, "omitted": omitted}, total_events
+
+
+def _affected_columns(proposal: Mapping[str, Any], limits: ViewLimits) -> tuple[list[dict[str, Any]], int]:
+    summary = proposal.get("diff_summary")
+    inventory = summary.get("change_inventory") if isinstance(summary, Mapping) else None
+    if not isinstance(inventory, list):
+        return [], 0
+    counts: dict[str, int] = {}
+    for item in inventory:
+        if not isinstance(item, Mapping):
+            continue
+        column = _text(item.get("column"), 120)[0]
+        if column is None:
+            continue
+        counts[column] = counts.get(column, 0) + int(item.get("count", 0) or 0)
+    ordered = sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))
+    rows = [{"column": column, "count": count} for column, count in ordered[: limits.by_column]]
+    return rows, max(0, len(ordered) - len(rows))
+
+
+def _column_list(summary: Mapping[str, Any], key: str, limit: int) -> tuple[list[str], int]:
+    value = summary.get(key)
+    if not isinstance(value, list):
+        return [], 0
+    rendered = [_string(item, 120) for item in value[:limit]]
+    return rendered, max(0, len(value) - len(rendered))
+
+
+def build_approval_view(
+    proposal: Mapping[str, Any],
+    *,
+    run_id: str,
+    dataset_id: str,
+    proposal_summary_sha256: str,
+    limits: ViewLimits | None = None,
+) -> dict[str, Any]:
+    """Build the human-facing contract without recomputing risk or escaping text."""
+    limits = limits or ViewLimits()
+    summary = proposal.get("diff_summary") if isinstance(proposal.get("diff_summary"), Mapping) else {}
+    impact_summary = proposal.get("impact") if isinstance(proposal.get("impact"), Mapping) else {}
+
+    reasons, reasons_omitted = _flag_rows(proposal, limits.reasons)
+    warnings, warnings_omitted = _flag_rows(proposal, limits.warnings)
+    steps, steps_omitted = _step_rows(proposal, limits)
+    changes, _ = _changes(proposal, limits)
+    removed_columns, removed_omitted = _column_list(summary, "columns_removed", limits.columns)
+    added_columns, added_omitted = _column_list(summary, "columns_added", limits.columns)
+    by_column, by_column_omitted = _affected_columns(proposal, limits)
+
+    return {
+        "schema_version": VIEW_SCHEMA_VERSION,
+        "proposal_id": _string(proposal.get("proposal_id"), 120),
+        "preview_hash": _string(proposal.get("preview_hash"), 64),
+        "proposal_summary_sha256": _string(proposal_summary_sha256, 64),
+        "target": {
+            "kind": "workspace_dataset",
+            "dataset_id": _string(dataset_id, 120),
+            "base_version": _string(proposal.get("base_version"), 120),
+            "writes_to": "workspace_head",
+        },
+        "risk": {
+            "level": _string(proposal.get("risk"), 8),
+            "reasons": reasons,
+            "reasons_omitted": reasons_omitted,
+        },
+        "impact": {
+            "rows_before": int(summary.get("rows_before", impact_summary.get("rows_before", 0)) or 0),
+            "rows_after": int(summary.get("rows_after", impact_summary.get("rows_after", 0)) or 0),
+            "columns_before": int(summary.get("columns_before", 0) or 0),
+            "columns_after": int(summary.get("columns_after", 0) or 0),
+            "cells_before": int(summary.get("cells_before", impact_summary.get("cells_before", 0)) or 0),
+            "changed_cells": int(summary.get("changed_cells", impact_summary.get("changed_cells", 0)) or 0),
+            "removed_rows": int(summary.get("rows_removed", impact_summary.get("removed_rows", 0)) or 0),
+            "added_rows": int(summary.get("rows_added", 0) or 0),
+            "removed_columns": removed_columns,
+            "removed_columns_omitted": removed_omitted,
+            "added_columns": added_columns,
+            "added_columns_omitted": added_omitted,
+            "changed_cells_by_column": by_column,
+            "changed_cells_by_column_omitted": by_column_omitted,
+        },
+        "steps": steps,
+        "steps_omitted": steps_omitted,
+        "changes": changes,
+        "warnings": warnings,
+        "warnings_omitted": warnings_omitted,
+        "diff_ref": {
+            "kind": "run_preview",
+            "run_id": _string(run_id, 120),
+        },
+    }

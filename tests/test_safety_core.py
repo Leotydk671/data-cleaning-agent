@@ -282,7 +282,7 @@ def test_t10_protocol_and_inline_plan_are_rejected(workspace: Workspace) -> None
         "tool": "commit_plan",
         "args": {"proposal_id": "prop_" + "0" * 24, "plan": "inline"},
     }
-    assert_code("unknown_field", lambda: handle_request(inline_request, session))
+    assert_code("unknown_tool", lambda: handle_request(inline_request, session))
 
 
 def test_t11_changed_input_blocks_commit(workspace: Workspace) -> None:

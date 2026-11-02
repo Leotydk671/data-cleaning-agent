@@ -549,6 +549,8 @@ def run_plan(state: DataState, steps: list[dict[str, Any]], evidence: dict[str, 
         step_stats.append({
             "step_id": step["step_id"],
             "op": op,
+            "params": dict(params),
+            "evidence_ids": list(step["evidence_ids"]),
             "scope_hit_count": hit,
             "scope_rid_digest": scope_rid_digest,
             "diff": summary,

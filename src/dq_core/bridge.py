@@ -31,7 +31,8 @@ from .worker import handle_request
 BRIDGE_VERSION = "dq.bridge.v0"
 RUN_ID_PATTERN = re.compile(r"^run_[A-Za-z0-9_\-]{1,64}$")
 REQUEST_KEYS = {"bridge_version", "request_id", "kind", "run_id", "timeout_ms", "trace_id", "payload"}
-APPROVAL_KEYS = {"proposal_id", "approver", "expected_preview_hash"}
+APPROVAL_KEYS = {"proposal_id", "approver", "expected_preview_hash", "expected_proposal_summary_sha256"}
+EXPORT_KEYS = {"proposal_id", "expected_preview_hash"}
 REVERT_KEYS = {"target_version", "reason", "actor"}
 
 
@@ -51,7 +52,7 @@ def validate_bridge_request(payload: Any) -> dict[str, Any]:
     if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
         fail("invalid_request_id", "request_id is invalid")
     kind = payload.get("kind")
-    if kind not in {"tool", "host_approve_commit", "host_revert", "host_status"}:
+    if kind not in {"tool", "host_approve_commit", "host_export_preview_diff", "host_revert", "host_status"}:
         fail("invalid_kind", "kind must be tool or a host action", kind=str(kind)[:40])
     run_id = payload.get("run_id")
     if not isinstance(run_id, str) or not RUN_ID_PATTERN.match(run_id):
@@ -77,6 +78,17 @@ def dispatch(request: dict[str, Any], workspace: Workspace, mode: str, allow_hos
     if request["kind"] == "host_status":
         _exact_keys(request["payload"], set(), "status payload")
         return control.status()
+    if request["kind"] == "host_export_preview_diff":
+        args = request["payload"]
+        _exact_keys(args, EXPORT_KEYS, "preview export payload")
+        proposal_id = args.get("proposal_id")
+        expected = args.get("expected_preview_hash")
+        if not isinstance(proposal_id, str):
+            fail("invalid_preview_export", "proposal_id must be a string")
+        if not isinstance(expected, str):
+            fail("invalid_preview_export", "expected_preview_hash must be a string")
+        session = AgentSession(workspace, autonomy=mode, run_id=request["run_id"])
+        return control.export_preview_diff(session, proposal_id, expected)
     if request["kind"] == "host_revert":
         args = request["payload"]
         _exact_keys(args, REVERT_KEYS, "revert payload")
@@ -96,16 +108,32 @@ def dispatch(request: dict[str, Any], workspace: Workspace, mode: str, allow_hos
     proposal_id = args.get("proposal_id")
     approver = args.get("approver", "user")
     expected = args.get("expected_preview_hash")
+    expected_summary = args.get("expected_proposal_summary_sha256")
     if not isinstance(proposal_id, str) or not isinstance(approver, str):
         fail("invalid_approval", "proposal_id and approver must be strings")
     if expected is not None and not isinstance(expected, str):
         fail("invalid_approval", "expected_preview_hash must be a string or null")
-    return control.approve_and_commit(session, proposal_id, approver=approver, expected_preview_hash=expected)
+    if expected_summary is not None and not isinstance(expected_summary, str):
+        fail("invalid_approval", "expected_proposal_summary_sha256 must be a string or null")
+    return control.approve_and_commit(
+        session,
+        proposal_id,
+        approver=approver,
+        expected_preview_hash=expected,
+        expected_proposal_summary_sha256=expected_summary,
+    )
 
 
 def _respond(payload: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n")
-    sys.stdout.flush()
+    # The bridge contract is UTF-8 bytes, independent of the Windows code page.
+    encoded = (json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+    buffer = getattr(sys.stdout, "buffer", None)
+    if buffer is not None:
+        buffer.write(encoded)
+        buffer.flush()
+    else:
+        sys.stdout.write(encoded.decode("utf-8"))
+        sys.stdout.flush()
 
 
 def main(argv: list[str] | None = None) -> int:

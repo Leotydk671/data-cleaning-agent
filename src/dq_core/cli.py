@@ -81,10 +81,10 @@ def _validate_script(script: Any, current_head: str) -> list[tuple[str, dict[str
             fail("script_invalid", "script request tool must be a string", index=index)
         if tool in HOST_TOOLS:
             fail("host_tool_not_allowed", "host tools cannot appear in a model script", index=index, tool=tool)
-        if tool not in MODEL_TOOLS:
-            fail("unknown_tool", "script request tool is not model-visible", index=index, tool=tool)
         if tool in SCRIPT_WRITE_TOOLS:
             fail("script_tool_not_allowed", "commit is a host command, not a script step", index=index, tool=tool)
+        if tool not in MODEL_TOOLS:
+            fail("unknown_tool", "script request tool is not model-visible", index=index, tool=tool)
         args = request.get("args")
         if not isinstance(args, dict):
             fail("script_invalid", "script request args must be an object", index=index)

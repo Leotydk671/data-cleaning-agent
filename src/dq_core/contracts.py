@@ -13,12 +13,13 @@ PLAN_VERSION = 1
 ENGINE_VERSION = "0.1.0"
 OPSET_VERSION = "ops.v1"
 
+# The model-visible domain tools. `commit_plan` is deliberately absent: the
+# host commits an approved proposal through HostControl, not through a model call.
 MODEL_TOOLS = (
     "inspect",
     "profile",
     "detect",
     "propose_plan",
-    "commit_plan",
     "verify",
 )
 HOST_TOOLS = ("ask_user",)

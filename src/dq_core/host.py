@@ -10,7 +10,7 @@ import pyarrow.parquet as pq
 from .errors import fail
 from .session import AgentSession, HostApprovalBroker
 from .table import table_hash
-from .util import file_lock, read_json, safe_join, sha256_bytes, sha256_json
+from .util import atomic_write_bytes, file_lock, read_json, safe_join, sha256_bytes, sha256_json
 from .workspace import Workspace
 
 
@@ -137,13 +137,69 @@ class HostControl:
             "diff_row_count": len(preview.diff_rows),
         }
 
+    def export_preview_diff(
+        self,
+        session: AgentSession,
+        proposal_id: str,
+        expected_preview_hash: str,
+    ) -> dict[str, Any]:
+        if (
+            not isinstance(expected_preview_hash, str)
+            or len(expected_preview_hash) != 64
+            or any(character not in "0123456789abcdef" for character in expected_preview_hash)
+        ):
+            fail("invalid_preview_hash", "expected_preview_hash must be a full 64-character lowercase hash")
+        preview = self._validated_preview(session, proposal_id)
+        self._check_expected_preview(preview, expected_preview_hash)
+        lines = [
+            "# dq preview diff v1",
+            f"# proposal_id: {preview.proposal['proposal_id']}",
+            f"# preview_hash: {preview.proposal['preview_hash']}",
+            "# Values below are JSON-quoted so control characters cannot alter this file's structure.",
+        ]
+        for row in preview.diff_rows:
+            kind = str(row.get("kind"))
+            rid = row.get("rid")
+            column = row.get("column")
+            location = f"row={rid}" if rid is not None else f"column={json.dumps(column, ensure_ascii=False)}"
+            lines.append("")
+            lines.append(f"@@ {kind} {location} @@")
+            if row.get("before") is not None:
+                lines.append("- " + json.dumps(row.get("before"), ensure_ascii=False))
+            if row.get("after") is not None:
+                lines.append("+ " + json.dumps(row.get("after"), ensure_ascii=False))
+        text = "\n".join(lines) + "\n"
+        relative = f".state/previews/preview-{proposal_id}-{expected_preview_hash[:12]}.diff.txt"
+        path = safe_join(self.workspace.root, relative)
+        atomic_write_bytes(path, text.encode("utf-8"))
+        return {
+            "ok": True,
+            "path": str(path),
+            "preview_hash": preview.proposal["preview_hash"],
+            "file_sha256": sha256_bytes(text.encode("utf-8")),
+            "bytes": len(text.encode("utf-8")),
+            "lines": len(text.splitlines()),
+        }
+
     def _check_expected_preview(self, preview: ValidatedPreview, expected_preview_hash: str | None) -> None:
         if expected_preview_hash is not None and expected_preview_hash != preview.proposal["preview_hash"]:
             fail("preview_changed", "preview changed after it was displayed", proposal_id=preview.proposal["proposal_id"])
 
-    def approve(self, session: AgentSession, proposal_id: str, approver: str = "user", ttl_seconds: int | None = None, expected_preview_hash: str | None = None) -> str:
+    def _check_expected_summary(self, preview: ValidatedPreview, expected_proposal_summary_sha256: str | None) -> None:
+        if expected_proposal_summary_sha256 is None:
+            return
+        actual = sha256_json(HostApprovalBroker(self.workspace).summary(preview.proposal))
+        if expected_proposal_summary_sha256 != actual:
+            fail(
+                "approval_view_stale",
+                "the displayed approval summary no longer matches the proposal",
+                proposal_id=preview.proposal["proposal_id"],
+            )
+
+    def approve(self, session: AgentSession, proposal_id: str, approver: str = "user", ttl_seconds: int | None = None, expected_preview_hash: str | None = None, expected_proposal_summary_sha256: str | None = None) -> str:
         preview = self._validated_preview(session, proposal_id)
         self._check_expected_preview(preview, expected_preview_hash)
+        self._check_expected_summary(preview, expected_proposal_summary_sha256)
         return HostApprovalBroker(self.workspace).approve(
             preview.proposal,
             approver=approver,
@@ -151,9 +207,10 @@ class HostControl:
             preview_artifacts=preview.artifacts,
         )
 
-    def approve_and_commit(self, session: AgentSession, proposal_id: str, approver: str = "user", ttl_seconds: int | None = None, expected_preview_hash: str | None = None) -> dict[str, Any]:
+    def approve_and_commit(self, session: AgentSession, proposal_id: str, approver: str = "user", ttl_seconds: int | None = None, expected_preview_hash: str | None = None, expected_proposal_summary_sha256: str | None = None) -> dict[str, Any]:
         preview = self._validated_preview(session, proposal_id)
         self._check_expected_preview(preview, expected_preview_hash)
+        self._check_expected_summary(preview, expected_proposal_summary_sha256)
         if not preview.proposal["needs_approval"]:
             return session.commit_plan(proposal_id)
         token = HostApprovalBroker(self.workspace).approve(

@@ -83,6 +83,16 @@ def status_request(request_id: str = "req-4", run_id: str = RUN_ID, **extra) -> 
     }
 
 
+def export_request(proposal_id: str, preview_hash: str, request_id: str = "req-5", run_id: str = RUN_ID) -> dict:
+    return {
+        "bridge_version": BRIDGE_VERSION,
+        "request_id": request_id,
+        "kind": "host_export_preview_diff",
+        "run_id": run_id,
+        "payload": {"proposal_id": proposal_id, "expected_preview_hash": preview_hash},
+    }
+
+
 class _Stdin:
     def __init__(self, raw: str) -> None:
         self.buffer = io.BytesIO(raw.encode("utf-8"))
@@ -117,6 +127,39 @@ def run_bridge_process(workspace, request, mode="review", allow_host_actions=Fal
     lines = [line for line in completed.stdout.splitlines() if line.strip()]
     assert len(lines) == 1, (completed.stdout, completed.stderr)
     return completed.returncode, json.loads(lines[0])
+
+
+def test_bridge_exports_a_verified_preview_only_as_a_host_action(tmp_path, monkeypatch) -> None:
+    workspace = make_workspace(tmp_path)
+    _, proposed, _ = run_bridge(
+        monkeypatch, workspace, tool_request("propose_plan", {"plan": plan_for(workspace)}), mode="review",
+    )
+    proposal = proposed["result"]["result"]
+    request = export_request(proposal["proposal_id"], proposal["preview_hash"])
+
+    code, denied, _ = run_bridge(monkeypatch, workspace, request, mode="review")
+    assert code == 0
+    assert denied["ok"] is False
+    assert denied["error"]["code"] == "host_action_not_allowed"
+
+    code, exported, _ = run_bridge(monkeypatch, workspace, request, mode="review", allow_host_actions=True)
+    assert code == 0
+    assert exported["ok"] is True
+    result = exported["result"]
+    assert result["preview_hash"] == proposal["preview_hash"]
+    assert result["path"].endswith(".diff.txt")
+    assert result["lines"] > 1
+
+    code, model_attempt, _ = run_bridge(
+        monkeypatch,
+        workspace,
+        tool_request("export_preview_diff", {"proposal_id": proposal["proposal_id"]}),
+        mode="review",
+        allow_host_actions=True,
+    )
+    assert code == 0
+    assert model_attempt["ok"] is False
+    assert model_attempt["error"]["code"] == "unknown_tool"
 
 
 def test_bridge_tool_call_returns_one_envelope(tmp_path, monkeypatch) -> None:
@@ -265,7 +308,7 @@ def test_bridge_model_tool_cannot_supply_an_approval_token(tmp_path, monkeypatch
     proposal_id = proposed["result"]["result"]["proposal_id"]
     code, response, _ = run_bridge(
         monkeypatch, workspace,
-        tool_request("commit_plan", {"proposal_id": proposal_id, "approval_token": "apr_forged"}),
+        tool_request("propose_plan", {"plan": plan_for(workspace), "approval_token": "apr_forged"}),
         mode="review",
     )
     assert response["ok"] is False
@@ -273,7 +316,7 @@ def test_bridge_model_tool_cannot_supply_an_approval_token(tmp_path, monkeypatch
     assert workspace.current_head() == proposed["result"]["result"]["base_version"]
 
 
-def test_bridge_review_commit_without_approval_is_refused(tmp_path, monkeypatch) -> None:
+def test_bridge_commit_plan_is_not_a_model_tool(tmp_path, monkeypatch) -> None:
     workspace = make_workspace(tmp_path)
     _, proposed, _ = run_bridge(
         monkeypatch, workspace, tool_request("propose_plan", {"plan": plan_for(workspace)}), mode="review",
@@ -283,10 +326,11 @@ def test_bridge_review_commit_without_approval_is_refused(tmp_path, monkeypatch)
         monkeypatch, workspace, tool_request("commit_plan", {"proposal_id": proposal_id}), mode="review",
     )
     assert response["ok"] is False
-    assert response["error"]["code"] == "approval_required"
+    assert response["error"]["code"] == "unknown_tool"
+    assert workspace.current_head() == proposed["result"]["result"]["base_version"]
 
 
-def test_bridge_guarded_low_risk_commit_is_automatic(tmp_path, monkeypatch) -> None:
+def test_bridge_host_approval_commits_a_low_risk_guarded_proposal(tmp_path, monkeypatch) -> None:
     source = tmp_path / "source.csv"
     source.write_text("id,note\nA, x \nB, y \n", encoding="utf-8")
     workspace = Workspace.create(tmp_path / "workspace", source)
@@ -312,7 +356,7 @@ def test_bridge_guarded_low_risk_commit_is_automatic(tmp_path, monkeypatch) -> N
     assert proposal["flags"] == []
     assert proposal["needs_approval"] is False
     code, response, _ = run_bridge(
-        monkeypatch, workspace, tool_request("commit_plan", {"proposal_id": proposal["proposal_id"]}), mode="guarded",
+        monkeypatch, workspace, approval_request(proposal["proposal_id"]), mode="guarded", allow_host_actions=True,
     )
     assert response["ok"] is True
     assert workspace.current_head() != base_version
@@ -332,7 +376,11 @@ def test_bridge_literal_write_always_needs_approval_in_guarded_mode(tmp_path, mo
 def test_bridge_unknown_proposal_is_an_error_not_a_crash(tmp_path, monkeypatch) -> None:
     workspace = make_workspace(tmp_path)
     code, response, _ = run_bridge(
-        monkeypatch, workspace, tool_request("commit_plan", {"proposal_id": "prop_" + "0" * 24}), mode="guarded",
+        monkeypatch,
+        workspace,
+        approval_request("prop_" + "0" * 24),
+        mode="guarded",
+        allow_host_actions=True,
     )
     assert code == 0
     assert response["ok"] is False
