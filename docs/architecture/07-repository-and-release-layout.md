@@ -201,7 +201,7 @@ build/venv/Scripts/pyinstaller --clean --noconfirm dq_core.spec
 - Git 仓库已初始化（`main`），但尚无 commit、remote 或推送；
 - GitHub 私有仓库尚未创建；
 - PyInstaller spec、构建锁文件、`entry.py` 和干净机器 smoke test 尚未写；
-- `.github/workflows/ci.yml` 已有草稿，但尚未在 GitHub Actions 实跑；
+- `.github/workflows/ci.yml` 已在 GitHub Actions 实跑：Windows / Ubuntu 上跑 Python 测试、Node 测试和仓库策略检查；发布流水线仍未做；
 - `T-code` / `T-input` / `T-oracle` 的实际文件清单尚未与数据组确认；
 - 3/4/5 三项仍暂缓，见 `operations/open-decisions.md`。
 

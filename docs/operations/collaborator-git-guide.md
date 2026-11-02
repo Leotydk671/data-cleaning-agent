@@ -28,7 +28,7 @@
 | PR（Pull Request） | 在 GitHub 上请求“把我这个分支合进 `main`”，同时提供 diff、讨论和检查结果。 |
 | diff | 两个版本之间的具体增删行。审阅时真正要看的东西。 |
 | 审阅 / Approve / Request changes | 审阅是读 diff 并给意见；Approve 是批准；Request changes 是明确要求先改。 |
-| CI | Continuous Integration，自动检查。本项目用 GitHub Actions 在 Windows 和 Ubuntu 上跑 Python 测试与仓库策略检查。 |
+| CI | Continuous Integration，自动检查。本项目用 GitHub Actions 在 Windows 和 Ubuntu 上跑 Python 测试、Node 测试与仓库策略检查。 |
 | 合并（merge） | 把 PR 的改动并入 `main`。本项目只由负责人执行。 |
 | 冲突（conflict） | Git 无法自动判断两处改动该保留哪个。必须人工处理，不能猜。 |
 | force push | 用本地历史强行覆盖远程历史，可能让别人的提交消失。禁止。 |
@@ -336,7 +336,7 @@ docs(ops): add collaborator git guide
 2. **敏感内容**：有没有数据文件、`.env`、token、真实路径、内部地址、日志、oracle 或噪声信息。
 3. **逻辑**：重点看删除、覆盖、文件写入、网络请求、命令执行、审批绕过、路径拼接；看不懂就问，不要装懂。
 4. **测试**：PR 描述是否说明跑了什么；新增行为是否有测试；测试是否只“看起来像”。
-5. **CI**：页面底部检查是否全部通过。当前 CI 主要覆盖 Python 测试和仓库策略，**不自动覆盖所有 Node/Agent 行为**；CI 绿不等于代码一定正确。
+5. **CI**：页面底部检查是否全部通过。当前 CI 覆盖 Python 测试、Node 测试和仓库策略；仍未覆盖真实模型调用和桌面端行为，CI 绿不等于代码一定正确。
 6. **未解决讨论**：有 `Request changes` 或未解决 conversation 时不要批准。
 
 审阅意见要可执行，例如：

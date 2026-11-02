@@ -168,7 +168,7 @@ A-lite 的结构是“每次工具调用启动一个短命 Python 子进程”�
 
 - 只做数据准备和清洗脚本的队友**不需要安装 Node**；他们只需要 Python 和 `dq` CLI。
 - 做 Agent 集成的队友执行 `bootstrap-node.ps1` 即可，不需要管理员。
-- CI 可以用同一个 bootstrap 脚本，也可以用 `setup-node`，但版本号必须和 `.node-version` 一致。
+- CI 用 `setup-node` 固定 Node 22.x，与本地主版本一致（本地 22.23.4）；如果以后改用 bootstrap 脚本，版本号必须和它保持一致。
 - 升级 Node 时改 `.node-version` 和 `tools.lock`，重跑 bootstrap；旧版本目录保留一个版本用于回滚。
 
 ## 9. 待拍板

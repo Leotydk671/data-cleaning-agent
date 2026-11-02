@@ -97,6 +97,14 @@ node "$root\agent\src\cli.ts" `
 
 `--once` 不会把模型失败吞成 0：批次实验和脚本可以直接用退出码判断这一轮是否成功。
 
+### 3.1 跨平台说明（Windows / Linux / macOS）
+
+- **Python 解释器**：`--python` 优先；未指定时 `DQ_PYTHON` 优先，其次项目内 `.conda`（Windows 是 `python.exe`，其他平台是 `bin/python3`），最后才用 PATH 上的 `python`（Windows）或 `python3`（macOS/Linux）。Node 测试更严格：只认 `DQ_PYTHON` 或项目内 `.conda`，都没有就直接报错，避免用错解释器后只看到难懂的 `ModuleNotFoundError`。
+- **Node 版本**：需要 22.18 以上（直接运行 TypeScript 依赖类型剥离）。macOS/Linux 建议用 nvm 安装 Node 22；`npm ci` 不要加 `sudo`。
+- **macOS 跑测试**：如果 Python 不在项目 `.conda`，先 `export DQ_PYTHON="$(which python3)"`，再在 `agent/` 目录执行 `npm ci && npm test`。
+- **diff 查看提示**：Windows 提示 `notepad`，macOS 提示 `open -t`，Linux 提示 `xdg-open`；只打印命令，不自动打开。
+- **CI 覆盖**：目前是 Windows + Ubuntu 两个系统；macOS 尚未纳入 CI，Mac 开发者按上面的 `DQ_PYTHON` 方式指定解释器即可。
+
 ## 4. 智能体 CLI 的审批流程
 
 方案 A 的核心是：**模型只能提议，不能提交。** 模型没有 `commit_plan` 工具；审批和提交都在宿主侧完成。
