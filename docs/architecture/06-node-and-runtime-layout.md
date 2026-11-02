@@ -134,7 +134,7 @@ node_modules/
 - Agent 的文件根目录必须是 `workspace/`，不是仓库根目录。
 - `.tools/`、`private/`、`runs/`、`src/dq_core/`、`agent/` 都不在 Agent 的文件根目录下。
 - 由 `dq_core` 的路径策略强制执行，不能只靠提示词。
-- Pi 的内置工具（bash、read、write、edit、web）必须全部关闭；只注册 6 个领域工具 + `ask_user`。
+- Pi 的内置工具（bash、read、write、edit、web）必须全部关闭；只注册 5 个领域工具 + `ask_user`。
 - 打包时用白名单，不用黑名单。安装包只收录显式列出的目录，`.tools/`、`private/`、`workspace/`、`runs/` 永远不进入安装包或提交包。
 
 一个反例：如果图省事把 Agent 根目录设成仓库根目录，那么即使 oracle 放在 `private/`，模型也可能通过路径参数读到它。**目录约定只有配合工具白名单和路径校验才是边界。**

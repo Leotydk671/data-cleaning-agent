@@ -78,7 +78,7 @@
 | 阻塞实验 | 无 TTY 时，需要审批的步骤在 `review` / `guarded` 下都会停住（`review` 每步都停，`guarded` 高风险才停） | 三档自主性只有 auto 能产出数据，无法比较 |
 | 【已修】阻塞实现 | proposal 存储在 run 目录，绑定 plan/preview/base/input/policy/engine；审批绑定 preview 哈希并单次使用 | 已防止“批准 A、执行 B”；详见 `architecture/05-p0-implementation-status.md` |
 | 【部分已修】阻塞实现 | policy 的影响阈值已可计算，但 200/2000 仍是未实验校准的默认值；证据生成器未覆盖所有算子 | 不能宣称阈值已经安全，仍需真实数据实验 |
-| 【已修】会误导 | 领域工具是 6 个，加 `ask_user` 共 7 个模型可见入口；`revert`、审批、`publish` 属于宿主/人类 | 工具清单已与代码一致 |
+| 【已修】会误导 | 领域工具是 5 个，加 `ask_user` 共 6 个模型可见入口；`commit_plan`、`revert`、审批、`publish` 属于宿主/人类 | 工具清单已与代码一致 |
 | 【已修】会误导 | `parse_datetime` 不再一律自动放行；日/月歧义、混合格式、未解析值和覆盖不足都会触发审批 | 日期顺序由内核证据和 flags 判断 |
 | 会误导 | 把 Python 子进程叫“沙箱”，说主系统“绝对不会崩溃” | 子进程不是沙箱；这是过度承诺 |
 | 会误导 | 两条不同的 stdio 通道都叫 stdio | 前端↔宿主、宿主↔Python 是两种通信，容易混淆 |
@@ -99,7 +99,7 @@
 
 1. 本页，先建立整体图景。
 2. `docs/architecture/01-basic-architecture.md` 第 1–4 节，看故事和组件。
-3. 同文第 5–7 节，看 6 个领域工具 + `ask_user`、审批和当前两档自主性；`auto` 是未启用的设计目标。
+3. 同文第 5–7 节，看 5 个领域工具 + `ask_user`、宿主审批后直接提交，以及当前两档自主性；`auto` 是未启用的设计目标。
 4. 同文第 9 节，看版本、split 和数据存储。
 5. `docs/concepts/01-glossary-draft.md`，遇到工程名词时查表；凡名字与直觉相反（`review`/`guarded`、plan/proposal/preview），以 `docs/concepts/02-canonical-terms.md` 为准。
 6. `docs/research/consultation-02-claude.md`，看外部审阅对文档的具体挑错。

@@ -1,6 +1,6 @@
 # P0 安全内核实现状态
 
-> 状态：已实现部分的验收记录，2026-11-01。
+> 状态：已实现部分的验收记录，2026-11-02。
 >
 > 范围：覆盖 Python 安全内核、Pi 宿主桥和最薄智能体 CLI。四人协作契约、数据组合并、分类/聚类任务和真实 LLM 效果评测仍未完成。
 >
@@ -8,9 +8,9 @@
 
 ## 0. 一句话结论
 
-Python 安全内核、Pi 宿主桥和最薄智能体 CLI 已经可以完成“探查 → 提案 → 影子预览 → 宿主审批 → 提交版本 → 验证 → 人工回滚”的闭环，并且把模型权限、证据伪造、路径逃逸、半成品预览、并发提交、类型损失和文本注入等出口做成了代码检查。
+Python 安全内核、Pi 宿主桥和最薄智能体 CLI 已经可以完成“探查 → 提案 → 影子预览 → 短卡片人工审批 → 宿主直接提交版本 → 验证 → 人工回滚”的闭环，并且把模型权限、证据伪造、路径逃逸、半成品预览、并发提交、类型损失和文本注入等出口做成了代码检查。
 
-但这不等于“完整 Agent 已安全上线”：真实 LLM 尚未验证，没有 OS 级沙箱，`auto` 未开放，部分算子的证据生成器还没有做。
+但这不等于“完整 Agent 已安全上线”：`88API/claude-opus-5-5` 已在 `a2-run-04` 完成一次方案 A 真人审批；`xteristic` 当前因上游 502 不可用；尚未做 3 次重复，`verify` 这次没有声明式断言（`assertions: 0`），没有 OS 级沙箱，`auto` 未开放，部分算子的证据生成器还没有做。
 
 ## 1. 现在实际能跑什么
 
@@ -20,11 +20,11 @@ Python 安全内核、Pi 宿主桥和最薄智能体 CLI 已经可以完成“�
 2. `AgentSession` 以逐提案审批档（`review`）或风险分级档（`guarded`）模式探查和提出计划（档位定义见 [`concepts/02-canonical-terms.md`](../concepts/02-canonical-terms.md) 第 1 节）；
 3. `propose_plan()` 在 run 的影子目录执行预览，生成真实 diff、风险、影响和 `preview_hash`；
 4. `HostControl` 生成审批摘要、批准、批准并提交，或把 HEAD 移回祖先版本；
-5. `commit_plan()` 重新执行计划、核对预览哈希、检查审批 token，再原子写入不可变版本；
+5. 宿主在审批后调用 `HostControl.approve_and_commit()`；内核重新执行计划、核对预览哈希、在进程内部生成并消费审批 token，再原子写入不可变版本；模型没有提交工具；
 6. `verify()` 对当前版本或指定版本做结构化断言；
 7. `dq init/status/propose/diff/approve/commit/verify` 走 worker JSON 请求路径；`approve` 只接受 TTY 并要求输入预览哈希前缀；
-8. `agent/src/cli.ts` 把 Pi、6 个领域工具 + `ask_user`、`host_approve_commit`、`host_status` 和 `host_revert` 接成人类对话壳；审批只接受 TTY 和预览哈希前缀，`/revert` 只处理人类命令；
-9. 当前测试基线为 Python **95 passed**、Node **29 passed**；真实 LLM 尚未验证。
+8. `agent/src/cli.ts` 把 Pi、5 个领域工具 + `ask_user`、`host_approve_commit`、`host_export_preview_diff`、`host_status` 和 `host_revert` 接成人类对话壳；模型只调用 `propose_plan`，审批后由宿主直接提交；Python 生成 `approval_view`（宿主）和 `model_view`（模型），Node 只负责短卡片渲染和命令状态机；模型只收到白名单精简视图，Node 在提交前按白名单重建并校验，看不到完整审批摘要和逐步 diff；前缀输错最多重试 3 次，批准时仍把完整哈希和 view 摘要哈希交给 Python 校验；`/revert` 只处理人类命令；
+9. 当前测试基线为 Python **106 passed**、Node **42 passed**；`88API/claude-opus-5-5` 已在 `a2-run-04` 完成一次方案 A 真人审批；`xteristic` 当前因上游 502 不可用。
 
 模型能看到的领域工具是：
 
@@ -33,18 +33,17 @@ Python 安全内核、Pi 宿主桥和最薄智能体 CLI 已经可以完成“�
 | `inspect` | 查看少量样本和列视图 | 否 |
 | `profile` | 统计缺失、重复、日期、类别、哨兵等，并登记证据 | 否 |
 | `detect` | 用确定性规则报告常见质量问题 | 否 |
-| `propose_plan` | 校验计划并在影子目录预览 | 否；只写 run 内预览文件 |
-| `commit_plan` | 提交已登记提案 | 是；必须重算预览，必要时需要宿主 token |
+| `propose_plan` | 校验计划、在影子目录预览，并按宿主策略请求提交 | 否；只写 run 内预览文件；提交由宿主执行 |
 | `verify` | 对版本做断言 | 否 |
 
-另有宿主语义澄清工具 `ask_user`。`contracts.assert_model_tool_inventory()` 和 Pi 侧的 `assertToolInventory()` 都要求工具集合精确等于 6 个领域工具 + `ask_user`；CLI 的 `ask_user` 回答只是字符串，永远不会生成审批 token。`revert`、审批和 `publish` 不是模型工具。
+另有宿主语义澄清工具 `ask_user`。`contracts.assert_model_tool_inventory()` 和 Pi 侧的 `assertToolInventory()` 都要求工具集合精确等于 5 个领域工具 + `ask_user`，共 6 个；`commit_plan` 不在其中。CLI 的 `ask_user` 回答只是字符串，永远不会生成审批 token。提交、`revert`、审批和 `publish` 不是模型工具。
 
 ## 2. 已经封住的出口
 
 | 出口 | 已实现的做法 | 主要代码 | 对应测试 |
 | :--- | :--- | :--- | :--- |
 | 档位名被误解、文档与代码漂移 | `review` 恒审批、`guarded` 低风险自动提交，由锁定测试固定；术语表登记直觉陷阱 | `session.py`、`docs/concepts/02-canonical-terms.md` | `test_mode_semantics.py`（5 条） |
-| 模型调用 shell、任意文件、网络或 `revert` | 模型工具清单固定为 6 个领域工具；`handle_request` 拒绝清单外工具；`revert` 只在 `HostControl` | `contracts.py`、`worker.py`、`host.py` | `test_revert_is_host_only_and_ancestor_only`、`test_t9_paths_and_tool_inventory_are_closed` |
+| 模型调用 shell、任意文件、网络、提交或 `revert` | 模型工具清单固定为 5 个领域工具 + `ask_user`；`handle_request` 拒绝 `commit_plan` 和清单外工具；提交只在 `HostControl`，回滚只在 `HostControl` | `contracts.py`、`worker.py`、`host.py` | `test_bridge_commit_plan_is_not_a_model_tool`、`test_revert_is_host_only_and_ancestor_only`、`test_t9_paths_and_tool_inventory_are_closed` |
 | 模型携带审批 token 自我批准 | 模型请求 schema 不接受 `approval_token`；token 只走宿主 commit 路径 | `worker.py`、`host.py`、`session.py` | `test_model_request_cannot_carry_an_approval_token` |
 | 人批准的是模型写的说明，不是实际影响 | `propose_plan` 在影子目录执行并计算 diff；审批绑定 preview、提案、基础版本、输入、策略、引擎和 operator set | `session.py` | `test_review_requires_kernel_generated_approval`、`test_approval_expiry_and_single_use` |
 | 半成品 preview 被展示或批准 | preview 先写临时目录，最后写带三文件 SHA-256 的 `complete.json` 并原子 rename；`HostControl` 读取一次字节、重算文件哈希，再重算数据表和 diff 的语义哈希 | `session.py`、`host.py` | `test_host_control_refuses_an_incomplete_preview`、`test_host_control_refuses_a_preview_with_a_missing_artifact`、`test_host_control_rejects_tampered_preview_artifact` |
@@ -75,7 +74,7 @@ python -m compileall -q src tests
 python -m pytest -q
 ```
 
-最近一次结果：**95 passed**（含 5 条档位语义锁定测试和 24 条桥接测试）。Node 侧另有 **29 passed**，由 `agent` 目录的 `npm test` 运行。
+最近一次结果：**106 passed**（含 5 条档位语义锁定测试、25 条桥接测试和 10 条审批 view / model view 测试）。Node 侧另有 **42 passed**，由 `agent` 目录的 `npm test` 运行。
 
 ## 4. 仍然没有封住的风险
 
@@ -85,7 +84,7 @@ python -m pytest -q
 | :--- | :--- | :--- | :--- |
 | 没有 OS 级隔离 | Python 与宿主仍可能同用户运行 | 路径检查只能防误操作，不能防同用户恶意进程读取 `oracle/`、改事件日志或伪造凭据 | 正式实验前使用容器、独立用户、只读挂载或把 oracle 移出本机；当前推荐后者，详见 `evaluation/01-oracle-isolation.md`。否则不得宣称“Agent 物理上看不到 oracle” |
 | 预览哈希不是外部签名 | 同用户进程可以同时改 preview、`complete.json` 和提案；当前校验能防意外损坏、崩溃和“文件写完后被换掉”，不能防有权限的恶意重算 | 不能对外宣称“审批内容绝对不可篡改” | 正式评测需要独立用户/容器或外部锚定 |
-| 真实 LLM 尚未验证 | 假模型已验证 Pi 循环、7 工具白名单、审批、拒绝、提交和回滚；真实 Claude/Gemini 的工具调用兼容性和效果还没有数据 | 假模型只能证明链路，不证明模型会正确使用工具；模型可能反复提案、误解审批或绕过建议性提示 | A2 用带噪小数据集固定 `review` 跑 3 次，再让 Claude 与 Gemini 各跑 10 次，记录无效工具调用、审批负担和清洗质量 |
+| 方案 A 只验收了一次 | 2026-11-02 在 `a2-run-04` 用 `api88/claude-opus-5-5` 完成一次真人审批：工具序列为 `inspect/detect/profile/propose_plan/verify/detect`，无 `commit_plan`；`propose_plan` 阻塞到用户输入哈希前缀，宿主提交 `v_d829...` | 5 行合成数据只能证明链路和审批边界，不能证明复杂数据上的清洗质量、稳定性和审批负担 | 用带噪数据集重复 3 次，记录工具错误、审批次数、提案质量、延迟和逐列差异；必要时补声明式断言 |
 | `auto` 未开放 | `Policy` 只接受 `review`/`guarded` | 全自动会放大未校准阈值和证据缺口，不能把设计目标当已实现 | 等隔离、证据和阈值实验完成后再开，并单独做红队评测 |
 | 阈值未实验校准 | `max_auto_changed_cells=200`、`max_cumulative_changed_cells=2000` 是绝对单元格数；影响信息现在同时给出 `changed_cells / cells_before` 比例，但比例不参与判定 | 绝对阈值会随表规模变化；小表可能过松、大表可能过严；某些语义错误改 1 格也很严重 | 用带噪数据集测误改率、漏检率、人工审批负担；按实验重设 |
 | 字面值写入仍无独立证据 | `set_cell`/`fill_constant` 现在强制审批，但没有逐格证据生成器 | 审批能看到 diff，但判断“这个值对不对”仍依赖人；模型可能提出看似合理的错误值 | 后续增加来源证据或把这类操作限制为人工显式指定 |
@@ -104,7 +103,7 @@ python -m pytest -q
 - 预览文件有逐文件 SHA-256，宿主会重算 data/diff/summary 的内容哈希；
 - 类型、日期、路径、表头和错误详情有 fail-closed 测试；
 - `guarded` 下无证据的字面值写入、语义改写和日期不确定会要求人工审批；
-- `dq approve` 和智能体 CLI 都只接受 TTY，必须输入预览哈希前缀；智能体 CLI 把批准记录在宿主内存中，真正提交由 Python 进程生成并消费 token，不把 token 写到磁盘或日志；
+- `dq approve` 和智能体 CLI 都只接受 TTY，必须输入预览哈希前缀；批准后由宿主直接调用 `approveAndCommit`，token 在 Python 进程内部生成并消费，不写到磁盘或日志，也不进入模型上下文；
 - `ask_user` 的回答不会生成审批 token。
 
 不可以说：
@@ -128,5 +127,5 @@ python -m pytest -q
 | CAS（compare-and-swap） | 提交前确认 HEAD 仍等于计划的基础版本，变了就拒绝，防止覆盖别人 |
 | 哈希链 | 每条事件包含前一条事件的哈希，改一条会导致后续链不一致 |
 | 宿主（host） | 可信的本地控制层，负责展示摘要、收集人类决定、传递审批 token 和执行回滚 |
-| 模型工具 | 模型可以主动调用的函数；当前只有 6 个数据领域工具和 `ask_user` |
+| 模型工具 | 模型可以主动调用的函数；当前只有 5 个数据领域工具和 `ask_user`，共 6 个；提交不是模型工具 |
 | 证据（evidence） | 内核登记、带 base 版本和输入哈希的结构化判断依据，不是模型自由撰写的说明 |
