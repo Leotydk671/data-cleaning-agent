@@ -316,7 +316,12 @@ test("d exports a verified diff and only prints the path", async (t) => {
   assert.equal(code, 0, stdout.text());
   assert.match(stdout.text(), /已导出已校验 diff/);
   assert.match(stdout.text(), /共 \d+ 行/);
-  assert.match(stdout.text(), /notepad '[^']*\.diff\.txt'/);
+  const openHint = process.platform === "win32"
+    ? /notepad '[^']*\.diff\.txt'/
+    : process.platform === "darwin"
+      ? /open -t '[^']*\.diff\.txt'/
+      : /xdg-open '[^']*\.diff\.txt'/;
+  assert.match(stdout.text(), openHint);
   assert.match(stdout.text(), /已提交/);
   const applied = lastToolResult(mock.requests);
   assert.equal(applied.host_action.committed, true);

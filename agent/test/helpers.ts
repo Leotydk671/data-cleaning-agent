@@ -1,15 +1,26 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { PythonBridge } from "../src/python-bridge.ts";
 
 export const repoRoot = resolve(import.meta.dirname, "..", "..");
-export const pythonPath = resolve(
-  repoRoot,
-  ".conda",
-  process.platform === "win32" ? "python.exe" : "bin/python3",
-);
+
+function resolvePython(): string {
+  const fromEnv = process.env.DQ_PYTHON?.trim();
+  if (fromEnv) return fromEnv;
+  const bundled = resolve(
+    repoRoot,
+    ".conda",
+    process.platform === "win32" ? "python.exe" : "bin/python3",
+  );
+  if (existsSync(bundled)) return bundled;
+  throw new Error(
+    "找不到 dq_core 使用的 Python：请设置 DQ_PYTHON，或在项目内创建 .conda 环境（见 docs/operations/cli.md）。",
+  );
+}
+
+export const pythonPath = resolvePython();
 export const tempRoot = resolve(repoRoot, ".tmp");
 mkdirSync(tempRoot, { recursive: true });
 

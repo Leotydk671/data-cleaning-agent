@@ -147,7 +147,8 @@ function defaultPythonPath(env: NodeJS.ProcessEnv): string {
   const bundled = process.platform === "win32"
     ? join(repoRoot, ".conda", "python.exe")
     : join(repoRoot, ".conda", "bin", "python3");
-  return existsSync(bundled) ? bundled : "python";
+  if (existsSync(bundled)) return bundled;
+  return process.platform === "win32" ? "python" : "python3";
 }
 
 function optionValue(argv: string[], index: number, option: string): [string, number] {
@@ -214,7 +215,7 @@ export function parseCliArgs(argv: string[], env: NodeJS.ProcessEnv = process.en
 
   options.workspace = resolve(options.workspace);
   options.agentDir = resolve(options.agentDir);
-  options.pythonPath = options.pythonPath === "python" ? "python" : resolve(options.pythonPath);
+  options.pythonPath = /[\\/]/.test(options.pythonPath) ? resolve(options.pythonPath) : options.pythonPath;
   const positionalTask = positional.join(" ").trim();
   options.task = [task, positionalTask].filter(Boolean).join(" ").trim() || undefined;
   return options;
@@ -320,6 +321,16 @@ function escapeUnsafeText(value: string): string {
 
 function powershellLiteral(value: string): string {
   return "'" + escapeUnsafeText(value).replace(/'/g, "''") + "'";
+}
+
+function posixLiteral(value: string): string {
+  return "'" + escapeUnsafeText(value).replace(/'/g, "'\"'\"'") + "'";
+}
+
+function openedWithHint(path: string): string {
+  if (process.platform === "win32") return `notepad ${powershellLiteral(path)}`;
+  if (process.platform === "darwin") return `open -t ${posixLiteral(path)}`;
+  return `xdg-open ${posixLiteral(path)}`;
 }
 
 function displayJson(value: unknown): string {
@@ -585,7 +596,7 @@ class HostPolicyBackend implements DqToolBackend {
           this.#audit.write("diff_exported", { proposalId: proposal.proposalId, path, lines });
           this.#io.stdout.write(`\n已导出已校验 diff：${escapeUnsafeText(path)}\n`);
           if (lines !== null) this.#io.stdout.write(`共 ${lines} 行。\n`);
-          this.#io.stdout.write(`查看（不自动打开）：notepad ${powershellLiteral(path)}\n`);
+          this.#io.stdout.write(`查看（不自动打开）：${openedWithHint(path)}\n`);
         } catch (error) {
           const message = error instanceof BridgeError
             ? `${error.code}: ${error.message}`
