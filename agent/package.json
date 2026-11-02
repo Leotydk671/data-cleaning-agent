@@ -9,5 +9,8 @@
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.4.0"
+  },
+  "engines": {
+    "node": ">=22.18"
   }
 }
