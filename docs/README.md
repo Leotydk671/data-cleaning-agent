@@ -19,6 +19,7 @@
 - `data-contract/data-team-kit/README.md`：可直接交给数据组 Agent 执行的共享仓库手册；附 manifest 模板和独立校验器。
 - `operations/cli.md`：Python 管理 CLI 与 Pi 智能体 CLI、审批流程、回滚、事件日志、威胁模型和常见错误。
 - `operations/team-workflow.md`：四人代码协作、branch protection 的大白话、oracle 归属和最小数据交接流程。
+- `operations/collaborator-git-guide.md`：给合作者的防误操作手册：日常分支/PR、审阅、禁用命令、冲突处理、数据红线，以及可直接交给 AI 助手的提示词。
 - `operations/open-decisions.md`：用户明确要求暂缓的三项决策（评测与分数可见性、任务定义、`_rid`/`_split`/噪声日志），以及重新评估的触发条件。
 - `research/consultation-01-synthesis.md`：外部审阅后的综合判断、必须修改项和待拍板事项。
 - `research/consultation-02-claude.md`：对外部模型阅读现有架构稿后的具体挑错记录。
