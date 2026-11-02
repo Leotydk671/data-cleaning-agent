@@ -5,6 +5,8 @@
 
 > 数据组要实际执行时，直接使用 `../data-contract/data-team-kit/README.md`。
 >
+> 日常 Git/PR 操作、误操作处置和给合作者 AI 的提示词，见 [collaborator-git-guide.md](collaborator-git-guide.md)。本文保留角色划分、branch protection 初始化与数据交接背景。
+>
 > 名词提醒：本文中的 review 指 GitHub PR 的“审阅”动作，不是智能体的自主性模式 `review`。模式名与直觉相反，权威定义见 [`concepts/02-canonical-terms.md`](../concepts/02-canonical-terms.md) 第 1 节。
 
 ## 1. 角色
