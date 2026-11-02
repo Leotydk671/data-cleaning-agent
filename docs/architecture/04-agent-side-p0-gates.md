@@ -39,7 +39,7 @@
 - 绕过 `dq_core` 直接调用 Python；
 - 篡改本文件描述的所有约束。
 
-因此，Pi 启动时必须执行**工具清单断言**：模型可见工具只能是我们定义的 6 个领域工具，加上纯语义澄清的 `ask_user`。`ask_user` 不是审批工具，不能生成批准。`revert`、审批和 `publish` 都是宿主/人类专用，不得出现在模型工具清单中。
+因此，Pi 启动时必须执行**工具清单断言**：模型可见工具只能是我们定义的 5 个领域工具（`inspect`、`profile`、`detect`、`propose_plan`、`verify`），加上纯语义澄清的 `ask_user`，共 6 个。`ask_user` 不是审批工具，不能生成批准。提交、`revert`、审批和 `publish` 都是宿主/人类专用，不得出现在模型工具清单中。
 
 这里的“工具清单断言”是启动检查，不是写在提示词里的一句“请不要使用 Bash”。检查失败就拒绝启动。
 
@@ -49,7 +49,7 @@
 
 ### 2.1 出口
 
-原设计是 `propose_plan` 生成计划，人在 `commit_plan` 前批准计划；在 `guarded` 下，内核发现高风险后返回 `needs_approval`，宿主再问人。
+原设计是 `propose_plan` 生成计划，人在另一个提交工具前批准计划；在 `guarded` 下，内核发现高风险后返回 `needs_approval`，宿主再问人。方案 A 进一步把提交权从模型移除：模型只调用 `propose_plan`，宿主在预览获批后直接调用 `approveAndCommit`。
 
 问题是：
 
@@ -71,7 +71,7 @@
 
 **人类批准对象是 `preview_hash`，不是模型写的计划文本。** 审批界面展示的摘要必须由内核生成，不能使用模型自己写的“影响很小、很安全”之类说明。
 
-`commit_plan` 不能接受模型内联一份新 plan。它只能接受内核已经登记过的 `proposal_id` 和宿主注入的审批凭据。模型无法在 commit 时偷换步骤。
+宿主提交路径不能接受模型内联一份新 plan。它只能使用内核已经登记过的 `proposal_id` 和宿主注入的审批凭据；模型没有提交工具，因此也无法在 commit 时偷换步骤。
 
 ### 2.3 审批凭据
 
@@ -212,8 +212,8 @@ Agent 环境只挂载本次 run 的输入副本和 public manifest。oracle、go
 
 | 编号 | 必须证明的事 |
 | :--- | :--- |
-| P0-1 | Pi 启动时工具清单只有 6 个领域工具 + `ask_user`，无 shell/读写/网络，也无 `revert` |
-| P0-2 | `commit_plan` 不能内联新 plan，只能用已登记 `proposal_id` |
+| P0-1 | Pi 启动时工具清单只有 5 个领域工具 + `ask_user`（共 6 个），无 shell/读写/网络，也无提交或 `revert` |
+| P0-2 | 模型没有提交工具；宿主只能提交已登记 `proposal_id`，不能内联新 plan |
 | P0-3 | 审批绑定 preview/hash/base/input/policy/engine，任一变化即失效 |
 | P0-4 | 审批摘要由内核生成，且对控制字符/双向文本做转义 |
 | P0-5 | 风险由内核计算；`parse_datetime` 大范围修改不能因为 R1 自动放行 |

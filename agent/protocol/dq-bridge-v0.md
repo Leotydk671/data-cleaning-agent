@@ -1,6 +1,6 @@
 # dq.bridge.v0 协议
 
-> 状态：2026-11-01 定稿，已由 Python 与 TypeScript 两侧的实现与测试共同验证。
+> 状态：2026-11-01 定稿，2026-11-02 按方案 A 修订（模型只能提议，不能提交），并加入只读的宿主动作 `host_export_preview_diff`。已由 Python 与 TypeScript 两侧的实现与测试共同验证。
 > 权威实现：`src/dq_core/bridge.py`（Python 侧）、`agent/src/python-bridge.ts`（TypeScript 侧）。
 
 ## 这个协议解决什么问题
@@ -74,7 +74,7 @@
 | :--- | :--- | :--- | :--- |
 | `bridge_version` | string | 是 | 必须严格等于 `dq.bridge.v0`；不匹配直接拒绝 |
 | `request_id` | string | 是 | 本次调用编号，1–128 字符；响应必须原样带回 |
-| `kind` | string | 是 | `tool`、`host_approve_commit`、`host_revert` 或 `host_status`；后三者都要求 `--allow-host-actions` |
+| `kind` | string | 是 | `tool`、`host_approve_commit`、`host_export_preview_diff`、`host_revert` 或 `host_status`；后四者都要求 `--allow-host-actions` |
 | `run_id` | string | 是 | 形如 `run_<字母数字下划线短横>`，≤64 字符的 id 部分 |
 | `timeout_ms` | int | 否 | 宿主给这次调用留的毫秒数。**桥目前不自己计时**，到点由宿主杀进程；带上它是给将来留的 |
 | `trace_id` | string | 否 | 预留：将来把一次对话里所有调用串起来 |
@@ -86,7 +86,7 @@
 <workspace>/runs/<run_id>/proposals/<proposal_id>.json
 ```
 
-`commit_plan` 只在自己这个 run 目录里找提案。宿主如果每次调用换一个 `run_id`，模型“上一步生成的提案”在下一步就找不到了。所以 `run_id` 由 `PythonBridge` 在构造时生成一次，整场对话复用。
+宿主提交路径（`kind = host_approve_commit`）只在自己这个 run 目录里找提案。宿主如果每次调用换一个 `run_id`，上一步生成的提案在下一步就找不到了。所以 `run_id` 由 `PythonBridge` 在构造时生成一次，整场对话复用。
 
 ## 响应信封
 
@@ -130,7 +130,8 @@
 }
 ```
 
-- `tool` 必须是 6 个领域工具之一：`inspect`、`profile`、`detect`、`propose_plan`、`commit_plan`、`verify`。其它一律 `unknown_tool`。
+- `tool` 必须是 5 个模型可见领域工具之一：`inspect`、`profile`、`detect`、`propose_plan`、`verify`。其它一律 `unknown_tool`。
+- **worker 能力集 ≠ 模型可见工具集。** worker 内部仍有提交能力，但 `commit_plan` 不再作为模型工具暴露；模型侧传入会被 `unknown_tool` 拒绝。提交只能由宿主通过 `kind = host_approve_commit` 完成，审批凭据不进入模型上下文。
 - `ask_user` 不属于这里：它是宿主语义，由宿主自己处理，送进来会被 `host_tool_misrouted` 拒绝。
 - 内层 `request_id` **必须等于**外层，否则 `request_id_mismatch`。这是为了让两侧日志能直接对齐。
 
@@ -147,10 +148,27 @@
 | `proposal_id` | 是 | `prop_` 开头 |
 | `approver` | 否 | 默认 `user` |
 | `expected_preview_hash` | 否 | 如果用户看的是某个预览，就把它带上；预览变了会被拒（`preview_changed`） |
+| `expected_proposal_summary_sha256` | 否 | 用户在 `approval_view` 上看到的机器摘要哈希；不一致时报 `approval_view_stale` |
 
 `result`：`{ proposal_id, version, already_committed, risk, impact }`。
 
 **审批 token 绝不跨界。** 流程是：宿主喊一声“同意”，Python 进程内部生成 token、立刻用来提交、提交完立刻作废，整个过程不返回 token、不落盘、不经过 Node。这样模型即使拿到了全部工具参数，也没有任何途径伪造一次批准。
+
+## kind = host_export_preview_diff
+
+这是**只读宿主动作**，不是模型工具。它把已经通过 `_validated_preview()` 校验的 diff 导出成人类可读文件；不改变 HEAD，不改变版本。
+
+`payload`：
+
+| 字段 | 必填 | 说明 |
+| :--- | :--- | :--- |
+| `proposal_id` | 是 | 本次 run 里的提案 |
+| `expected_preview_hash` | 是 | 完整 64 位小写十六进制哈希；不接受 6 位前缀 |
+
+`result`：`{ ok, path, preview_hash, file_sha256, bytes, lines }`。
+
+文件路径是 `<workspace>/.state/previews/preview-<proposal_id>-<hash 前 12 位>.diff.txt`，UTF-8 无 BOM。先写临时文件再 `os.replace`，同一哈希重复导出结果稳定。值用 JSON 引号包住，避免换行和控制字符改变文件结构。CLI 只打印路径，不启动 pager。
+
 ## kind = host_status
 
 这是**只读宿主动作**，不是模型工具。`payload` 必须为空对象；返回 `{ workspace, dataset_id, head, versions, event_count }`。它不会创建新的 run 目录，也不会改 HEAD。
@@ -169,7 +187,7 @@
 
 `result`：`{ ok: true, event, version }`。它只追加一条 `HEAD_MOVED` 事件；不可变数据版本不重写、不删除。
 
-两条宿主路径都使用 unknown-field 校验：多传字段（例如 `force`）会直接报 `unknown_field`，不会静默忽略。
+这些宿主路径都使用 unknown-field 校验：多传字段（例如 `force`）会直接报 `unknown_field`，不会静默忽略。
 
 ## 错误码分层
 
@@ -259,8 +277,9 @@
 
 | 侧 | 文件 | 条数 | 覆盖 |
 | :--- | :--- | :--- | :--- |
-| Python | `tests/test_bridge.py` | 24 | 信封校验、UTF-8、审批流、token 不外泄、策略变更被拒、跨进程 run 连续性、宿主状态、宿主回滚 |
+| Python | `tests/test_bridge.py` | 25 | 信封校验、UTF-8、审批流、token 不外泄、策略变更被拒、跨进程 run 连续性、宿主状态/回滚、受控 diff 导出 |
 | TypeScript | `agent/test/python-bridge.test.ts` | 11 | 冷启动调用、中文往返、领域错误透传、宿主状态/回滚、超时杀进程、启动失败、配置校验 |
 | TypeScript | `agent/test/tools.test.ts` | 7 | 工具 schema、错误码透传、`ask_user` 留在宿主、TS 与 Python 算子表一致 |
 | TypeScript | `agent/test/e2e.test.ts` | 1 | 假模型驱动一轮，模型上下文里是 `dq_core` 的真实行 |
-| TypeScript | `agent/test/cli.test.ts` | 4 | 非 TTY fail-closed、拒绝/错哈希不改 HEAD、批准后提交与人类回滚 |
+| TypeScript | `agent/test/approval-render.test.ts` | 5 | view 解析、转义、80/120 列、重试状态机 |
+| TypeScript | `agent/test/cli.test.ts` | 7 | 非 TTY、拒绝/3 次错哈希、批准提交、回滚、diff 导出 |

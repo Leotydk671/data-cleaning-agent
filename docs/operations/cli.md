@@ -1,11 +1,11 @@
 # CLI：怎么跑、怎么审批、边界是什么
 
-状态：2026-11-01。现在有**两条入口**：
+状态：2026-11-02。现在有**两条入口**：
 
 - Python 管理 CLI `dq`：不需要模型，用于初始化、脚本化提案、查看 diff、审批、提交和验证；
-- Node/Pi 智能体 CLI `agent/src/cli.ts`：真正和模型对话，模型只能调用 7 个工具，宿主负责审批、状态和回滚。
+- Node/Pi 智能体 CLI `agent/src/cli.ts`：真正和模型对话，模型只能调用 6 个工具（5 个领域工具 + `ask_user`），宿主负责审批、提交、状态和回滚。
 
-当前智能体 CLI 只用本地假模型做过自动验收；真实 LLM 的工具调用兼容性和清洗效果尚未验证。不要把 A1 的假模型结果说成真实模型能力。
+本地假模型已通过审批、拒绝、提交、diff 导出和回滚的自动验收。方案 A（宿主审批后直接提交）已在 `a2-run-04` 用 `88API/claude-opus-5-5` 完成一次真人验收；新版短卡片本身还没有用真实模型重跑，`xteristic` 当前因上游 502 不可用。模型配置步骤见 [`model-config.md`](model-config.md)；配置解析成功不等于真实调用成功，一次成功也不等于稳定性已经验收。
 
 ## 1. 两条入口的区别
 
@@ -99,16 +99,22 @@ node "$root\agent\src\cli.ts" `
 
 ## 4. 智能体 CLI 的审批流程
 
-风险分级档（`guarded`）只有低风险提案自动提交；逐提案审批档（`review`）所有提案都停。真正需要审批时：
+方案 A 的核心是：**模型只能提议，不能提交。** 模型没有 `commit_plan` 工具；审批和提交都在宿主侧完成。
+
+风险分级档（`guarded`）只有低风险提案由宿主直接提交；逐提案审批档（`review`）所有提案都停。真正需要审批时：
 
 1. 模型调用 `propose_plan`；内核在影子目录执行，生成真实候选表、diff、影响和 `preview_hash`，正式 HEAD 不变；
-2. CLI 打印**内核生成**的摘要、风险、变更样本和 `preview_hash`；
-3. 人输入 `preview_hash` 前 6 位才记录“批准”；输入 `n`、空行、错误前缀或遇到 EOF 都视为拒绝；
-4. 模型随后调用 `commit_plan`；CLI 只对已记录的批准调用 `approveAndCommit`，并把 `expected_preview_hash` 一起带上；
-5. 如果预览在批准后变了，内核报 `preview_changed`，不会提交；
-6. 模型拿不到审批 token，也不能直接调用 `revert` 或修改审批记录。
+2. `propose_plan` 同时返回两份视图：宿主的 `approval_view`（UI 无关的短卡片数据契约）和模型的 `model_view`（白名单精简观察）。CLI 只把前者排版成短卡片，不重新计算风险；模型只收到后者，看不到完整审批摘要、逐步 diff 或卡片细节；
+3. 卡片默认显示：数据集、行/列变化、改动单元格比例、步骤、风险原因、少量逐步变更样本、写入目标和 `preview_hash` 前 6 位；
+4. 人输入卡片上显示的 `preview_hash` 前 6 位才记录“批准”。`n` / `reject` / `q` 明确拒绝；空行、`y`、`yes`、`ok`、`好`、`approve` 等都不算批准；6 位十六进制前缀输错可重试，最多 3 次，随后自动拒绝；
+5. `d` 会让 Python 重新校验完整哈希并导出 UTF-8 diff 文件，CLI 只打印路径和 `notepad` 提示，不自动打开；`s 1` 看第 1 步（换编号看其他步骤），`r` 看风险，`h` 看完整哈希，`?` 看帮助；
+6. 批准后，宿主调用 `PythonBridge.approveAndCommit(proposal_id, { expectedPreviewHash, expectedProposalSummarySha256 })`。前一个是完整 64 位 `preview_hash`，后一个绑定用户看到的 view；两者都由 Python 再校验；
+7. 如果预览或摘要与批准时不一致，内核分别报 `preview_changed` / `approval_view_stale`，不会提交；
+8. 模型只收到 `host_action` 事实记录（`decision`、`committed`、`commit`）；`committed: false` 表示人类拒绝。模型拿不到审批 token，也不能直接调用 `revert` 或修改审批记录。
 
 没有 `--yes`、环境变量开关或管道输入绕过。`review` 下即使只改一个单元格也要走这条流程；`guarded` 下写 `set_cell`、`fill_constant` 这类字面值仍然要审批。
+
+审批界面契约、字段和采样口径见 [`../../agent/protocol/approval-view-v1.md`](../../agent/protocol/approval-view-v1.md)。简单说：**Python 给事实，Node 做终端表现；6 位前缀只证明人看过，完整哈希才是后端校验对象。**
 
 ## 5. 脚本格式（Python 管理 CLI）
 
@@ -161,10 +167,11 @@ node "$root\agent\src\cli.ts" `
 | `host_tool_not_allowed` | 脚本里出现 `ask_user` | 宿主处理，不写进模型脚本 |
 | `script_tool_not_allowed` | 脚本里出现 `commit_plan` | 用 `approve` 或 `commit` |
 | `tty_required` | 审批/CLI 不在终端里运行 | 在交互式终端重跑 |
-| `confirmation_mismatch` | 预览哈希前缀输错 | 重新查看 diff 后再批准 |
+| `confirmation_mismatch` | Python 管理 CLI 的哈希前缀确认失败 | 重新查看 diff 后再批准 |
 | `approval_required` | 对需要审批的提案直接 `commit` | 走宿主审批流程 |
 | `preview_changed` | 批准后预览被替换 | 拒绝本次提交，重新生成提案 |
-| `user_rejected` | 人拒绝了提案，模型仍尝试提交 | 不要重试；重新征求意图 |
+| `approval_view_stale` | 用户看到的是旧审批摘要 | 重新生成提案，重新阅读卡片 |
+| `host_action.committed=false` | 人拒绝了提案（不是错误码，而是工具结果字段） | 不要重试提案；先问用户要改什么 |
 | `host_required` | 试图用 Agent 身份回滚 | 回滚只能由宿主/人类命令执行 |
 | `invalid_revert` | 回滚字段缺失或格式错误 | 检查 `target_version`、`reason`、`actor` |
 | `preview_incomplete` | 预览缺文件、哈希不符或内容被换 | 重新生成提案 |

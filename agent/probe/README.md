@@ -1,7 +1,7 @@
 # Pi 能力探针
 
-> 状态：2026-11-01 通过。Pi 1.4.0 + Node v22.23.4，Windows 10，无管理员权限。
-> 目的：证明 Pi 可以被约束成“只暴露 6 个领域工具 + ask_user”的宿主，并录下真实消息形状，供协议 v0 使用。
+> 状态：2026-11-02 复核。Pi 1.4.0 + Node v22.23.4，Windows 10，无管理员权限。
+> 目的：证明 Pi 可以被约束成“只暴露 5 个领域工具 + ask_user”的宿主，并录下真实消息形状，供协议 v0 使用。
 
 ## 结论
 
@@ -11,10 +11,10 @@
 | :--- | :--- | :--- |
 | 无界面启动并完成一次会话 | 通过 | `--mode json --no-session` 跑完两回合，退出码 0 |
 | 内置工具真正关闭 | 通过 | 活动工具集里没有 bash/read/write/edit；`getToolDefinition("bash")` 返回 undefined |
-| 运行时工具集可枚举且恰为 6+1 | 通过 | `getActiveToolNames()` 与 `getCallableToolNames()` 都恰好是 7 个 |
+| 运行时工具集可枚举且恰为 5+1 | 通过 | `getActiveToolNames()` 与 `getCallableToolNames()` 都恰好是 6 个 |
 | 自定义工具可注册并回传 | 通过 | `tool_execution_start/end` 记录了 `inspect` 的参数与返回文本 |
 
-补充证据：假模型的请求日志显示，Pi 发给模型的 `tools` 数组恰好是这 7 个名字，没有任何内置工具。
+补充证据：假模型的请求日志显示，Pi 发给模型的 `tools` 数组恰好是这 6 个名字，没有任何内置工具，也没有 `commit_plan`。
 
 ## 环境
 
@@ -53,7 +53,7 @@ node .\node_modules\@earendil-works\pi-coding-agent\dist\cli.js `
 | 文件 | 作用 |
 | :--- | :--- |
 | `probe.mjs` | 静态探针：创建会话、断言工具集、写 `fixtures/probe-session.json` |
-| `dq-tools.ts` | 用 `pi.registerTool()` 注册 7 个占位工具，供 CLI 以扩展方式加载 |
+| `dq-tools.ts` | 用 `pi.registerTool()` 注册 6 个占位工具，供 CLI 以扩展方式加载 |
 | `mock-server.mjs` | 本地 OpenAI 兼容假模型：第一回合返回 `inspect` 工具调用，第二回合返回结束文本 |
 | `fixtures/probe-session.json` | 静态探针的结构化结果 |
 | `fixtures/events.jsonl` | 一次真实两回合会话的完整事件流（26 条） |
@@ -70,7 +70,7 @@ node .\node_modules\@earendil-works\pi-coding-agent\dist\cli.js `
 ## 仍未解决
 
 - **系统提示词仍是 Pi 的默认编码助手提示**（“read files, execute commands, edit code”）。接入时必须换成 dq 领域提示，否则模型会被误导去尝试不存在的文件工具。这是下一步要改的第一件事。
-- 只验证了正常注册路径；还没做对抗测试：如果扩展误注册一个叫 `bash` 的工具，启动断言能否拦住。按设计会拦住（集合不等于 7 个就拒绝启动），但需要一条测试固定它。
+- 只验证了正常注册路径；还没做对抗测试：如果扩展误注册一个叫 `bash` 的工具，启动断言能否拦住。按设计会拦住（集合不等于 6 个就拒绝启动），但需要一条测试固定它。
 - 假模型只覆盖“一次工具调用 + 结束”，还没有多轮、并行工具调用、错误返回和取消。
 - 协议 v0 尚未起草；本次事件流是它的输入。
 
@@ -79,6 +79,6 @@ node .\node_modules\@earendil-works\pi-coding-agent\dist\cli.js `
 Pi 的事件形状已经可以直接录制，但它们偏“UI 事件”（`message_update` 带增量），不适合原样当传输协议。建议协议只取：会话元数据、完整消息、工具调用与结果、结束原因；增量渲染留在 Pi 内部。
 ## 对抗测试（2026-11-01）
 
-结论：**Pi 不会拦截与内置工具同名的自定义工具。** 在 `customTools` 里注册一个叫 `bash` 的工具后，`getCallableToolNames()` 返回 8 个名字，`bash` 可被模型调用，`getToolDefinition("bash")` 也存在。
+结论：**Pi 不会拦截与内置工具同名的自定义工具。** 在 `customTools` 里注册 6 个正常工具，再加一个叫 `bash` 的工具后，`getCallableToolNames()` 返回 7 个名字，`bash` 可被模型调用，`getToolDefinition("bash")` 也存在。
 
-这意味着：安全不能依赖 Pi 的命名冲突处理，必须在宿主启动时做集合断言（必须恰好 7 个名字），不符就拒绝启动。证据在 `fixtures/probe-adversarial.json`。
+这意味着：安全不能依赖 Pi 的命名冲突处理，必须在宿主启动时做集合断言（必须恰好 6 个名字），不符就拒绝启动。证据在 `fixtures/probe-adversarial.json`；2026-11-02 重灌后，该文件里的 `commit_plan` 已移除。

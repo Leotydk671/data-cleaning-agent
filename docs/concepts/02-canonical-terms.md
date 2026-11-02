@@ -69,7 +69,7 @@
 | `preview` | 系统在影子目录里**试跑一遍**得到的 diff、行数变化、哈希。是产物。 | 不是界面上的一张图，而是一组带哈希的文件。 |
 | `proposal` | 把 plan、preview、风险、影响、审批要求**捆在一起**的持久记录，有 `proposal_id`。 | 不是"模型的建议"，而是"可被提交或作废的档案"。 |
 
-关系：`plan` → 试跑得到 `preview` → 两者加元数据存成 `proposal` → 人批准后由 `commit_plan` 变成新版本。
+关系：`plan` → 试跑得到 `preview` → 两者加元数据存成 `proposal` → 人批准后由**宿主**提交并变成新版本；模型没有提交工具。
 
 代码位置：`src/dq_core/session.py` 的 `propose_plan`、`_proposal`；磁盘布局 `runs/<run_id>/proposals/` 与 `runs/<run_id>/previews/`。
 

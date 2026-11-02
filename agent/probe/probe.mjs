@@ -16,7 +16,6 @@ const DOMAIN_TOOLS = [
   "profile",
   "detect",
   "propose_plan",
-  "commit_plan",
   "verify",
 ];
 const ASK_USER = "ask_user";

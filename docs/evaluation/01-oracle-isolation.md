@@ -1,6 +1,6 @@
 # oracle 隔离与最小数据契约
 
-> 状态：设计稿，2026-11-01。当前**没有实现任何 OS 级隔离**；Pi 宿主和最薄 CLI 已接入（假模型验收），真实 LLM 与四人代码尚未合并。
+> 状态：设计稿，2026-11-02。当前**没有实现任何 OS 级隔离**；Pi 宿主和最薄 CLI 已接入（假模型验收），方案 A 已在 `a2-run-04` 完成一次真人验收；四人代码尚未合并，OS 级隔离尚未验收。
 >
 > 结论先说：**当前采用 S0+：本机只保留 `workspace/public` 和 `workspace/published`，test oracle 不放在本机；validation oracle 可以放在本机 `private/`，但只由宿主评测，Agent 只能拿到聚合指标。** S1/S2/S3 是升级路径，不是现在要做的工程。
 
@@ -192,7 +192,7 @@
 
 ### Pi 工具边界回归清单（接入时已执行，保留用于回归）
 
-1. 抓真实请求，断言 Pi 注册给模型的工具恰好是 6 个领域工具 + `ask_user`。
+1. 抓真实请求，断言 Pi 注册给模型的工具恰好是 5 个领域工具 + `ask_user`，且没有提交工具。
 2. 伪造 `bash`、`read`、`write`、`web` tool call，断言拒绝且无副作用。
 3. 在数据目录放 `.pi/`、extensions、`AGENTS.md`、skills，断言 Pi 不加载。
 4. 确认 `.tools/`、`private/`、`runs/` 不在 Agent 的文件根目录下。

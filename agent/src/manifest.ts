@@ -1,16 +1,18 @@
-export const TOOL_NAMES = [
+export const MODEL_TOOL_NAMES = [
   "inspect",
   "profile",
   "detect",
   "propose_plan",
-  "commit_plan",
   "verify",
   "ask_user",
 ] as const;
 
-export type ToolName = (typeof TOOL_NAMES)[number];
+/** The model-visible inventory. `commit_plan` is deliberately absent. */
+export const TOOL_NAMES = MODEL_TOOL_NAMES;
 
-export const EXPECTED = [...TOOL_NAMES].sort();
+export type ToolName = (typeof MODEL_TOOL_NAMES)[number];
+
+export const EXPECTED = [...MODEL_TOOL_NAMES].sort();
 
 export class ToolInventoryError extends Error {
   constructor(message: string) {

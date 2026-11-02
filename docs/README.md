@@ -7,17 +7,19 @@
 - `development/00-project-handbook.md`：**给项目成员、评测人和指导老师的项目总手册**（项目内部文档，公开前需复核）：项目是什么、为什么这样设计、当前做到哪一步、数据组怎么进入。名词有解释，设计有理由和代价，状态分“已实现/未实现/明确不做”。第一次接触本项目先读这一份。
 - `concepts/00-start-here.md`：给人话版阅读路径、六个核心概念、现有文档问题和 A–F 的非工程解释。
 - `concepts/02-canonical-terms.md`：**命名与直觉相反的术语唯一权威表**；登记真实含义、直觉陷阱、代码位置和显示名，并规定“先改表、再改代码”。
-- `architecture/01-basic-architecture.md`：目标架构、组件分工、6 个领域工具 + `ask_user` / 13 算子、自主性档位、审批闭环、数据契约与名词表；顶部有“当前只实现两档、尚未接入真实 LLM”的状态说明；档位名见 `concepts/02-canonical-terms.md`。
+- `architecture/01-basic-architecture.md`：目标架构、组件分工、5 个领域工具 + `ask_user` / 13 算子、自主性档位、审批闭环、数据契约与名词表；顶部有“当前只实现两档、方案 A 待真人审批”的状态说明；档位名见 `concepts/02-canonical-terms.md`。
 - `architecture/02-four-decisions-adversarial-review.md`：对四项已拍板决定的对抗分析：失败剧本、早期信号、缓解办法、跨决定矛盾和术语表。由 Opus 起草，Codex 按表格清洗场景整理。
 - `architecture/03-must-not-happen.md`：Agent 侧 fail-closed 安全不变量、临时数据视图、Plan v0 最小字段和首个 sprint 验收测试。
 - `architecture/04-agent-side-p0-gates.md`：Agent 侧 P0 封口：工具清单、预览后审批、服务端风险与证据、累计影响、内容注入、路径与版本边界。
-- `architecture/05-p0-implementation-status.md`：P0 安全内核、Pi 桥与最薄 CLI 的实现对照、Python 95 / Node 29 项测试证据、已封口出口、残余风险和对外表述边界。读实现前先读这一页。
+- `architecture/05-p0-implementation-status.md`：P0 安全内核、Pi 桥与最薄 CLI 的实现对照、Python 106 / Node 42 项测试证据、已封口出口、残余风险和对外表述边界。读实现前先读这一页。
 - `architecture/06-node-and-runtime-layout.md`：Node 放项目内/用户级/系统级的差别、npm 缓存重定向、Agent 可见范围、未来桌面端打包影响。
 - `architecture/07-repository-and-release-layout.md`：代码仓库/私有数据仓库、`data.lock.json`、四个发布 profile、PyInstaller onedir、CI/PR 拒绝规则。
 - `evaluation/01-oracle-isolation.md`：oracle 隔离 S0–S3、当前机器约束、泄漏面清单、与数据组的最小数据契约和拍板事项。
 - `data-contract/01-dataset-bundle.md`：给数据组的最小打包规范：public/private 目录、`_rid`、`_split`、噪声日志、oracle 对齐和打包检查清单。
 - `data-contract/data-team-kit/README.md`：可直接交给数据组 Agent 执行的共享仓库手册；附 manifest 模板和独立校验器。
 - `operations/cli.md`：Python 管理 CLI 与 Pi 智能体 CLI、审批流程、回滚、事件日志、威胁模型和常见错误。
+- `../agent/protocol/approval-view-v1.md`：审批卡片的 `approval_view` 数据契约、摘要区别、逐步采样口径、状态机与受控 diff 导出。
+- `operations/model-config.md`：88API / xteristic 与 Pi 的模型/provider 配置、密钥放在哪里、如何验证配置解析，以及“配置解析、真实调用、方案 A 验收”三者的边界。
 - `operations/team-workflow.md`：四人代码协作、branch protection 的大白话、oracle 归属和最小数据交接流程。
 - `operations/collaborator-git-guide.md`：给合作者的防误操作手册：日常分支/PR、审阅、禁用命令、冲突处理、数据红线，以及可直接交给 AI 助手的提示词。
 - `operations/open-decisions.md`：用户明确要求暂缓的三项决策（评测与分数可见性、任务定义、`_rid`/`_split`/噪声日志），以及重新评估的触发条件。

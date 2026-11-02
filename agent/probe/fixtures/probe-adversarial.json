@@ -4,7 +4,6 @@
     "profile",
     "detect",
     "propose_plan",
-    "commit_plan",
     "verify",
     "ask_user",
     "bash"
@@ -12,7 +11,6 @@
   "callable": [
     "ask_user",
     "bash",
-    "commit_plan",
     "detect",
     "inspect",
     "profile",

@@ -23,7 +23,7 @@ const MAX_STDOUT_BYTES = 8 * 1024 * 1024;
 const MAX_STDERR_BYTES = 64 * 1024;
 
 export type Autonomy = "review" | "guarded";
-export type BridgeKind = "tool" | "host_approve_commit" | "host_revert" | "host_status";
+export type BridgeKind = "tool" | "host_approve_commit" | "host_export_preview_diff" | "host_revert" | "host_status";
 
 export interface PythonBridgeOptions {
   pythonPath: string;
@@ -41,6 +41,7 @@ export interface CallOptions {
 export interface ApprovalOptions extends CallOptions {
   approver?: string;
   expectedPreviewHash?: string;
+  expectedProposalSummarySha256?: string;
 }
 
 export interface RevertOptions extends CallOptions {
@@ -149,8 +150,38 @@ export class PythonBridge {
     if (options.expectedPreviewHash !== undefined) {
       payload.expected_preview_hash = options.expectedPreviewHash;
     }
+    if (options.expectedProposalSummarySha256 !== undefined) {
+      payload.expected_proposal_summary_sha256 = options.expectedProposalSummarySha256;
+    }
     return this.#enqueue(() =>
       this.#invoke(requestId, "host_approve_commit", payload, true, options.signal),
+    );
+  }
+
+  /**
+   * Export a verified preview diff to a host-owned text file. This is not a
+   * model tool; Python checks the full preview hash before writing anything.
+   */
+  exportPreviewDiff(
+    proposalId: string,
+    expectedPreviewHash: string,
+    options: CallOptions = {},
+  ): Promise<unknown> {
+    if (typeof proposalId !== "string" || !proposalId) {
+      throw new BridgeError("invalid_preview_export", "proposalId must be a non-empty string");
+    }
+    if (typeof expectedPreviewHash !== "string" || expectedPreviewHash.length !== 64) {
+      throw new BridgeError("invalid_preview_export", "expectedPreviewHash must be a full hash");
+    }
+    const requestId = this.#nextRequestId();
+    return this.#enqueue(() =>
+      this.#invoke(
+        requestId,
+        "host_export_preview_diff",
+        { proposal_id: proposalId, expected_preview_hash: expectedPreviewHash },
+        true,
+        options.signal,
+      ),
     );
   }
 

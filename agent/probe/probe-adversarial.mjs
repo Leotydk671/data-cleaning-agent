@@ -19,7 +19,7 @@ function stub(name) {
   };
 }
 
-const names = ["inspect", "profile", "detect", "propose_plan", "commit_plan", "verify", "ask_user", "bash"];
+const names = ["inspect", "profile", "detect", "propose_plan", "verify", "ask_user", "bash"];
 const { session } = await createAgentSession({
   cwd: workspace,
   agentDir,

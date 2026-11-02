@@ -59,12 +59,10 @@ function lastToolPayload(messages) {
   const content = toolMessages[toolMessages.length - 1].content;
   try {
     const payload = JSON.parse(content);
+    if (payload && payload.host_action) return { kind: "applied", payload };
     if (payload && Array.isArray(payload.sample)) return { kind: "inspect", payload };
     if (payload && typeof payload.proposal_id === "string" && typeof payload.preview_hash === "string") {
       return { kind: "propose", payload };
-    }
-    if (payload && typeof payload.proposal_id === "string" && typeof payload.version === "string") {
-      return { kind: "commit", payload };
     }
   } catch {
     // An error tool result is a terminal state for this test model.
@@ -90,16 +88,7 @@ function nextToolCall(kind, payload) {
       },
     };
   }
-  if (kind === "propose") {
-    return {
-      id: "call_cli_commit",
-      type: "function",
-      function: {
-        name: "commit_plan",
-        arguments: JSON.stringify({ proposal_id: payload.proposal_id }),
-      },
-    };
-  }
+  // There is deliberately no commit_plan call: the host applies the proposal.
   return null;
 }
 
@@ -199,10 +188,17 @@ function auditText(workspace: string): string {
   assert.equal(files.length, 1);
   return readFileSync(join(directory, files[0]), "utf8");
 }
+function lastToolResult(requests: any[]): any {
+  const toolMessages = requests
+    .flatMap((request) => request.messages || [])
+    .filter((message) => message.role === "tool");
+  assert.ok(toolMessages.length > 0, "the model must have received a tool result");
+  return JSON.parse(toolMessages[toolMessages.length - 1].content);
+}
 
-const approveWithShownPrefix: Answer = (prompt) => {
-  const match = /前 6 位 ([0-9a-f]{6})/.exec(prompt);
-  assert.ok(match, "approval prompt must show the hash prefix: " + prompt);
+const approveWithShownPrefix: Answer = (_prompt, output) => {
+  const match = /preview_hash ([0-9a-f]{6})/.exec(output);
+  assert.ok(match, "approval card must show the hash prefix: " + output);
   return match[1];
 };
 
@@ -233,17 +229,24 @@ test("rejecting the proposal leaves HEAD and the version store unchanged", async
   assert.equal(statusAfter.versions.length, 1);
   const modelTools = mock.requests[0].tools.map((tool) => tool.function.name).sort();
   assert.deepEqual(modelTools, [...TOOL_NAMES].sort());
+  assert.equal(modelTools.includes("commit_plan"), false);
+  const rejected = lastToolResult(mock.requests);
+  assert.equal(rejected.host_action.decision, "rejected");
+  assert.equal(rejected.host_action.committed, false);
+  assert.equal(rejected.approval_summary, undefined);
+  assert.equal(rejected.approval_view, undefined);
+  assert.equal(rejected.model_view, undefined);
   assert.match(auditText(workspace), /"decision":"rejected"/);
 });
 
-test("a wrong hash prefix is also a rejection", async (t) => {
+test("three wrong hash prefixes reject without committing", async (t) => {
   const { workspace } = makeWorkspace(t);
   const before = bridgeFor(workspace, "review");
   const statusBefore = await before.workspaceStatus();
   const mock = await startScriptedModel();
   t.after(() => mock.server.close());
   const agentDir = makeAgentDir(t, mock.port);
-  const { io, stdout } = scriptedIO(["000000"]);
+  const { io, stdout } = scriptedIO(["000000", "000000", "000000"]);
 
   const code = await runCli(cliArgs(workspace, agentDir, ["--once", "--task", "clean the note column"]), { io });
   assert.equal(code, 0, stdout.text());
@@ -269,8 +272,19 @@ test("approval commits, then the human /revert command restores HEAD", async (t)
 
   const code = await runCli(cliArgs(workspace, agentDir, ["--task", "clean the note column"]), { io });
   assert.equal(code, 0, stdout.text());
-  assert.match(stdout.text(), /已记录批准/);
+  assert.match(stdout.text(), /已提交/);
   assert.match(stdout.text(), /已回滚到/);
+  const applied = lastToolResult(mock.requests);
+  assert.equal(applied.host_action.decision, "approved");
+  assert.equal(applied.host_action.committed, true);
+  assert.match(applied.host_action.commit.version, /^v_/);
+  assert.equal(applied.approval_summary, undefined);
+  assert.equal(applied.approval_view, undefined);
+  assert.equal(applied.model_view, undefined);
+  assert.equal(typeof applied.summary, "string");
+  assert.equal(applied.card_sha12.length, 12);
+  assert.equal(applied.host_action.commit.impact, undefined);
+  assert.equal(applied.host_action.commit.already_committed, false);
 
   const bridge = bridgeFor(workspace, "review");
   const statusAfter = await bridge.workspaceStatus();
@@ -280,7 +294,34 @@ test("approval commits, then the human /revert command restores HEAD", async (t)
   assert.equal(inspected.sample[0].note, "x");
   const log = auditText(workspace);
   assert.match(log, /"decision":"approved"/);
+  assert.match(log, /"type":"approval_view_shown"/);
+  assert.match(log, /"proposalSummarySha256"/);
   assert.match(log, /"type":"host.revert"/);
+  assert.doesNotMatch(stdout.text(), /你>/);
+  assert.equal((stdout.text().match(/clean the note column/g) ?? []).length, 1);
+  const records = log.trim().split("\n").map((line) => JSON.parse(line));
+  assert.equal(
+    records.filter((record) => record.type === "assistant.message" && record.text === "clean the note column").length,
+    0,
+  );
+});
+test("d exports a verified diff and only prints the path", async (t) => {
+  const { workspace } = makeWorkspace(t);
+  const mock = await startScriptedModel();
+  t.after(() => mock.server.close());
+  const agentDir = makeAgentDir(t, mock.port);
+  const { io, stdout } = scriptedIO(["d", approveWithShownPrefix, "/quit"]);
+
+  const code = await runCli(cliArgs(workspace, agentDir, ["--task", "clean the note column"]), { io });
+  assert.equal(code, 0, stdout.text());
+  assert.match(stdout.text(), /已导出已校验 diff/);
+  assert.match(stdout.text(), /共 \d+ 行/);
+  assert.match(stdout.text(), /notepad '[^']*\.diff\.txt'/);
+  assert.match(stdout.text(), /已提交/);
+  const applied = lastToolResult(mock.requests);
+  assert.equal(applied.host_action.committed, true);
+  const log = auditText(workspace);
+  assert.match(log, /"type":"diff_exported"/);
 });
 test("an approved commit passes verify before any revert", async (t) => {
   const { workspace } = makeWorkspace(t);
@@ -292,7 +333,11 @@ test("an approved commit passes verify before any revert", async (t) => {
 
   const code = await runCli(cliArgs(workspace, agentDir, ["--task", "clean the note column"]), { io });
   assert.equal(code, 0, stdout.text());
-  assert.match(stdout.text(), /已记录批准/);
+  assert.match(stdout.text(), /已提交/);
+  const applied = lastToolResult(mock.requests);
+  assert.equal(applied.host_action.decision, "approved");
+  assert.equal(applied.host_action.committed, true);
+  assert.match(applied.host_action.commit.version, /^v_/);
 
   const bridge = bridgeFor(workspace, "review");
   const status = await bridge.workspaceStatus();
