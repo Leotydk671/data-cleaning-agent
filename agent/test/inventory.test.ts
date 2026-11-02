@@ -37,7 +37,7 @@ async function rawSession(customTools) {
 
 const backend = { callTool: async () => ({ ok: true }), askUser: async () => "ok" };
 
-test("dq session exposes exactly the seven domain tools", async () => {
+test("dq session exposes exactly the six model tools", async () => {
   const session = await createDqSession({ cwd, agentDir, backend });
   assert.deepEqual(session.getCallableToolNames().slice().sort(), EXPECTED);
   assert.deepEqual(session.getActiveToolNames().slice().sort(), EXPECTED);

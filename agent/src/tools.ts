@@ -1,9 +1,10 @@
 /**
- * The seven model-visible tools.
+ * The six model-visible tools.
  *
- * Six of them are thin: validate shape, forward to dq_core through the bridge,
+ * Five of them are thin: validate shape, forward to dq_core through the bridge,
  * turn the answer into something a model can read. `ask_user` never leaves the
- * host, and its answer is information, never an approval.
+ * host, and its answer is information, never an approval. `commit_plan` is not
+ * registered: the host applies an approved proposal itself.
  *
  * Schemas are deliberately strict (`additionalProperties: false`). A model that
  * invents a field gets a validation error instead of a silent no-op.
@@ -246,30 +247,18 @@ export function buildDqTools(backend: DqToolBackend) {
     },
     {
       name: "propose_plan",
-      label: "Propose plan",
+      label: "Propose and apply",
       description:
-        "Validate a plan and render a preview in a shadow directory. Nothing is written to the dataset.\n" +
-        "Returns proposal_id, preview_hash, risk (R0-R5), needs_approval and the diff summary.\n" +
+        "Validate a plan, render a preview in a shadow directory, and ask the host to apply it under the current policy.\n" +
+        "In review mode the host asks the human to approve the preview before writing; in guarded mode a low-risk plan may be applied without a prompt. Nothing is written before the host allows it.\n" +
+        "Returns proposal_id, risk (R0-R5), needs_approval, impact counts, flag codes, a one-line summary, and host_action (decision, committed, commit). The full approval card and diff stay host-side.\n" +
+        "The model has no separate commit tool. If host_action.committed is false, the human rejected the preview; ask what to change.\n" +
         "Steps that write literal values (`set_cell`, `fill_constant`) always require human approval.\n" +
         "Steps that transform semantics must cite evidence ids returned by profile.",
-      promptSnippet: "propose_plan — validate a plan and preview it in a shadow directory.",
+      promptSnippet: "propose_plan — validate, preview, and apply a plan under host policy.",
       executionMode: "sequential",
       parameters: Type.Object({ plan: PlanSchema }, { additionalProperties: false }),
       execute: forward(backend, "propose_plan"),
-    },
-    {
-      name: "commit_plan",
-      label: "Commit plan",
-      description:
-        "Execute a previewed proposal and create a new immutable version.\n" +
-        "If the proposal needs approval and the human has not given it, this fails with `approval_required`. " +
-        "That is not a retry signal: tell the user what needs approving. Never invent a proposal id.",
-      promptSnippet: "commit_plan — execute an approved plan and create a new immutable version.",
-      executionMode: "sequential",
-      parameters: Type.Object({
-        proposal_id: Type.String({ pattern: "^prop_[0-9a-f]{12,64}$" }),
-      }, { additionalProperties: false }),
-      execute: forward(backend, "commit_plan"),
     },
     {
       name: "verify",

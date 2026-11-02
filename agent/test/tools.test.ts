@@ -75,13 +75,9 @@ test("propose_plan carries a real plan through the bridge", async (t) => {
   assert.equal(result.details.result.risk, "R3");
 });
 
-test("schemas reject fields the model has no business sending", async () => {
+test("the model tool set has no commit tool and rejects approval fields", async () => {
   const tools = buildDqTools(bridgeBackend({ callTool: async () => ({}) }));
-  const proposalId = "prop_" + "0".repeat(24);
-
-  const commit = tool(tools, "commit_plan");
-  assert.equal(Value.Check(commit.parameters, { proposal_id: proposalId }), true);
-  assert.equal(Value.Check(commit.parameters, { proposal_id: proposalId, approval_token: "apr_x" }), false);
+  assert.equal(tools.some((item) => item.name === "commit_plan"), false);
 
   const propose = tool(tools, "propose_plan");
   const plan = setCellPlan("v_" + "0".repeat(24));
@@ -90,6 +86,11 @@ test("schemas reject fields the model has no business sending", async () => {
     Value.Check(propose.parameters, { plan: { ...plan, base_version: "v_0" } }),
     false,
     "a malformed base_version must not pass the schema",
+  );
+  assert.equal(
+    Value.Check(propose.parameters, { plan, approval_token: "apr_x" }),
+    false,
+    "the model must not be able to send an approval token",
   );
 });
 

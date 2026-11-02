@@ -67,7 +67,7 @@ test("a proposal outlives its process and approval commits it", async (t) => {
   assert.equal(after.sample[0].note, "changed");
 });
 
-test("guarded mode commits a low-risk plan without asking the host", async (t) => {
+test("guarded mode applies a low-risk plan without an approval token", async (t) => {
   const { workspace } = makeWorkspace(t, "id,note\nA, x \nB, y \n");
   const bridge = bridgeFor(workspace, "guarded");
   const plan = {
@@ -89,7 +89,7 @@ test("guarded mode commits a low-risk plan without asking the host", async (t) =
   assert.equal(proposal.needs_approval, false);
   assert.deepEqual(proposal.flags, []);
 
-  const committed = await bridge.callTool("commit_plan", { proposal_id: proposal.proposal_id });
+  const committed = await bridge.approveAndCommit(proposal.proposal_id);
   const after = await bridge.callTool("inspect", { columns: null, limit: 2 });
   assert.equal(after.version, committed.version);
   assert.equal(after.sample[0].note, "x");

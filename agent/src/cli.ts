@@ -1,19 +1,33 @@
 /**
  * Thin human-facing shell for the dq agent.
  *
- * The model sees only the seven registered dq tools. Approval, status, revert
+ * The model sees only the six registered dq tools. Approval, status, revert
  * and quit are host commands handled here; they are never sent to the model.
+ * The model has no commit tool: after the host allows a proposal, the host
+ * calls `approveAndCommit` itself.
  *
  * Approval is deliberately fail-closed: it requires a TTY and the first six
- * characters of the core-generated preview hash. `n`, blank input, a wrong
- * prefix, EOF, or any non-TTY path all mean "not approved".
+ * characters of the core-generated preview hash. A wrong prefix is retried at
+ * most three times; `n`, blank input, EOF, or any non-TTY path mean "not approved".
  */
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import {
+  nextApprovalAction,
+  parseApprovalView,
+  renderApprovalCard,
+  renderFallback,
+  renderFullHash,
+  renderHelp,
+  renderRiskDetails,
+  renderStepDetails,
+  type ApprovalState,
+} from "./approval-render.ts";
 import { createDqSession } from "./host.ts";
+import { checkModelView, modelViewMatchesProposal, type ModelView } from "./model-view.ts";
 import type { ToolName } from "./manifest.ts";
 import { BridgeError, PythonBridge, type Autonomy } from "./python-bridge.ts";
 import { bridgeBackend, type DqToolBackend } from "./tools.ts";
@@ -40,8 +54,8 @@ const HELP = `dq 数据质量智能体（最薄 CLI）
   /help                显示命令
 
 安全边界：
-  - 只有模型可见的 7 个工具能被模型调用；revert 不是模型工具。
-  - 审批发生在 propose_plan 预览之后、commit_plan 执行之前。
+  - 只有模型可见的 6 个工具能被模型调用；revert 和 commit 都不是模型工具。
+  - 审批发生在 propose_plan 预览之后；批准后由宿主直接提交。
   - 批准必须输入 preview_hash 前 6 位；没有 --yes，也不从管道读取批准。
   - 输入 n、空行、错误前缀或遇到 EOF 都视为拒绝，数据不变。
 `;
@@ -90,14 +104,16 @@ interface ProposalView {
   risk: string;
   needsApproval: boolean;
   summary: Record<string, unknown>;
+  approvalView: Record<string, unknown> | null;
+}
+
+interface ReviewOutcome {
+  decision: ReviewDecision;
+  proposalSummarySha256?: string;
 }
 
 type ReviewDecision = "approved" | "rejected";
-
-interface ReviewRecord {
-  proposal: ProposalView;
-  decision: ReviewDecision;
-}
+type HostDecision = ReviewDecision | "not_required";
 
 function createTerminalIO(): CliIO {
   const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
@@ -239,6 +255,10 @@ function boolValue(value: unknown): boolean | null {
   return typeof value === "boolean" ? value : null;
 }
 
+function integerValue(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
 function proposalView(value: unknown): ProposalView | null {
   const body = objectValue(value);
   if (!body) return null;
@@ -248,7 +268,31 @@ function proposalView(value: unknown): ProposalView | null {
   const needsApproval = boolValue(body.needs_approval);
   const summary = objectValue(body.approval_summary);
   if (!proposalId || !previewHash || !risk || needsApproval === null || !summary) return null;
-  return { proposalId, previewHash, risk, needsApproval, summary };
+  return {
+    proposalId,
+    previewHash,
+    risk,
+    needsApproval,
+    summary,
+    approvalView: objectValue(body.approval_view),
+  };
+}
+
+function hostActionResult(
+  modelView: ModelView | null,
+  proposal: ProposalView,
+  hostAction: Record<string, unknown>,
+): Record<string, unknown> {
+  if (modelView) return { ...modelView, host_action: hostAction };
+  return {
+    schema_version: 0,
+    proposal_id: proposal.proposalId,
+    needs_approval: proposal.needsApproval,
+    risk: { level: proposal.risk },
+    summary: `${proposal.risk} · 提案已生成`,
+    card_sha12: null,
+    host_action: hostAction,
+  };
 }
 
 function messageText(message: unknown): string {
@@ -272,6 +316,10 @@ function escapeUnsafeText(value: string): string {
     .replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, (character) => {
       return "\\u" + character.charCodeAt(0).toString(16).padStart(4, "0");
     });
+}
+
+function powershellLiteral(value: string): string {
+  return "'" + escapeUnsafeText(value).replace(/'/g, "''") + "'";
 }
 
 function displayJson(value: unknown): string {
@@ -325,21 +373,25 @@ function printStatus(io: CliIO, status: Awaited<ReturnType<PythonBridge["workspa
   }
 }
 
-function renderProposal(io: CliIO, proposal: ProposalView): void {
-  io.stdout.write(`\n=== 提案 ${escapeUnsafeText(proposal.proposalId)} ===\n`);
-  io.stdout.write(`风险: ${escapeUnsafeText(proposal.risk)}\n`);
-  io.stdout.write(`需要人工审批: ${proposal.needsApproval ? "是" : "否"}\n`);
-  io.stdout.write(`preview_hash: ${escapeUnsafeText(proposal.previewHash)}\n`);
-  io.stdout.write("以下摘要由 dq_core 生成，不是模型自述：\n");
-  io.stdout.write(displayJson(proposal.summary) + "\n");
+function terminalColumns(io: CliIO): number {
+  const columns = (io.stdout as NodeJS.WriteStream).columns;
+  return typeof columns === "number" && columns > 0 ? columns : 100;
 }
 
-class ReviewedBackend implements DqToolBackend {
+/**
+ * Host-side policy around `propose_plan`.
+ *
+ * The model may propose, but it cannot commit. Once the plan is previewed and
+ * the host policy allows it, this class calls `approveAndCommit` directly. The
+ * approval token is minted and consumed inside the Python process; it never
+ * enters the model context. `host_action` is an observation of what the host
+ * did, not an instruction that the model must trust or act on.
+ */
+class HostPolicyBackend implements DqToolBackend {
   #inner: DqToolBackend;
   #bridge: PythonBridge;
   #io: CliIO;
   #audit: AuditLog;
-  #reviews = new Map<string, ReviewRecord>();
 
   constructor(inner: DqToolBackend, bridge: PythonBridge, io: CliIO, audit: AuditLog) {
     this.#inner = inner;
@@ -349,43 +401,90 @@ class ReviewedBackend implements DqToolBackend {
   }
 
   async callTool(tool: ToolName, args: Record<string, unknown>, options: { signal?: AbortSignal } = {}): Promise<unknown> {
-    if (tool === "propose_plan") {
-      const result = await this.#inner.callTool(tool, args, options);
-      const proposal = proposalView(result);
-      if (!proposal) return result;
-      if (!proposal.needsApproval) return result;
-      const decision = await this.#review(proposal);
-      this.#reviews.set(proposal.proposalId, { proposal, decision });
-      return {
-        ...objectValue(result),
-        host_review: {
-          decision,
-          note: decision === "approved"
-            ? "人已批准该预览；提交仍必须由宿主执行，模型拿不到审批凭据。"
-            : "人已拒绝该预览；不要调用 commit_plan。",
-        },
-      };
-    }
-
-    if (tool === "commit_plan") {
-      const proposalId = String(args.proposal_id ?? "");
-      const review = this.#reviews.get(proposalId);
-      if (review?.decision === "rejected") {
-        this.#audit.write("approval.commit_blocked", { proposalId, reason: "rejected" });
-        throw new BridgeError("user_rejected", "the human rejected this proposal", { proposal_id: proposalId });
-      }
-      if (review?.decision === "approved") {
-        this.#reviews.delete(proposalId);
-        const committed = await this.#bridge.approveAndCommit(proposalId, {
-          expectedPreviewHash: review.proposal.previewHash,
-        });
-        this.#audit.write("approval.commit", { proposalId, result: clipAudit(committed) });
-        return committed;
-      }
+    if (tool !== "propose_plan") {
       return await this.#inner.callTool(tool, args, options);
     }
 
-    return await this.#inner.callTool(tool, args, options);
+    const result = await this.#inner.callTool(tool, args, options);
+    const proposal = proposalView(result);
+    if (!proposal) {
+      this.#audit.write("approval.proposal_invalid", {});
+      throw new BridgeError("invalid_proposal_result", "propose_plan returned an unrecognized result");
+    }
+    const body = objectValue(result);
+    const checkedModelView = checkModelView(body?.model_view);
+    if (checkedModelView.state === "invalid") {
+      this.#audit.write("approval.model_view_invalid", { proposalId: proposal.proposalId });
+      throw new BridgeError("invalid_model_view", "propose_plan returned an invalid model_view");
+    }
+    const modelView = checkedModelView.state === "valid" ? checkedModelView.view : null;
+    if (modelView === null) {
+      this.#audit.write("approval.model_view_missing", { proposalId: proposal.proposalId });
+    } else if (!modelViewMatchesProposal(modelView, {
+      proposal_id: proposal.proposalId,
+      needs_approval: proposal.needsApproval,
+      risk: proposal.risk,
+      proposal_summary_sha256: stringValue(body?.proposal_summary_sha256) ?? undefined,
+      dataset_id: stringValue(body?.dataset_id) ?? undefined,
+      base_version: stringValue(body?.base_version) ?? undefined,
+    })) {
+      this.#audit.write("approval.model_view_mismatch", { proposalId: proposal.proposalId });
+      throw new BridgeError("model_view_mismatch", "model_view disagrees with the proposal");
+    }
+
+    let decision: HostDecision;
+    let review: ReviewOutcome | null = null;
+    if (proposal.needsApproval) {
+      review = await this.#review(proposal);
+      decision = review.decision;
+      if (decision === "rejected") {
+        this.#audit.write("approval.commit_skipped", {
+          proposalId: proposal.proposalId,
+          reason: "rejected",
+        });
+        return hostActionResult(modelView, proposal, { decision, committed: false });
+      }
+    } else {
+      if (this.#bridge.mode === "review") {
+        this.#audit.write("approval.policy_mismatch", { proposalId: proposal.proposalId });
+        throw new BridgeError(
+          "policy_mismatch",
+          "review mode returned a proposal that does not require approval",
+          { proposal_id: proposal.proposalId },
+        );
+      }
+      decision = "not_required";
+      this.#audit.write("approval.not_required", { proposalId: proposal.proposalId });
+      this.#io.stdout.write("该计划无需人工审批；宿主直接提交。\n");
+    }
+
+    const committed = await this.#bridge.approveAndCommit(proposal.proposalId, {
+      expectedPreviewHash: proposal.previewHash,
+      expectedProposalSummarySha256: review?.proposalSummarySha256,
+    });
+    this.#audit.write("approval.commit", {
+      proposalId: proposal.proposalId,
+      decision,
+      result: clipAudit(committed),
+    });
+    const commitBody = objectValue(committed);
+    const version = commitBody ? stringValue(commitBody.version) : null;
+    const risk = commitBody ? stringValue(commitBody.risk) : null;
+    this.#io.stdout.write(version
+      ? `已提交：${escapeUnsafeText(version)}${risk ? `（风险 ${escapeUnsafeText(risk)}）` : ""}\n`
+      : "已提交。\n");
+    const commitBodyFinal = objectValue(committed);
+    const committedVersion = commitBodyFinal ? stringValue(commitBodyFinal.version) : null;
+    const committedRisk = commitBodyFinal ? stringValue(commitBodyFinal.risk) : null;
+    return hostActionResult(modelView, proposal, {
+      decision,
+      committed: true,
+      commit: {
+        version: committedVersion && /^v_[0-9a-f]{24}$/.test(committedVersion) ? committedVersion : null,
+        risk: committedRisk && /^R[0-5]$/.test(committedRisk) ? committedRisk : null,
+        already_committed: commitBodyFinal ? boolValue(commitBodyFinal.already_committed) : null,
+      },
+    });
   }
 
   async askUser(question: string, options: string[] | undefined, signal?: AbortSignal): Promise<string> {
@@ -406,28 +505,7 @@ class ReviewedBackend implements DqToolBackend {
     return answer;
   }
 
-  async #review(proposal: ProposalView): Promise<ReviewDecision> {
-    renderProposal(this.#io, proposal);
-    let decision: ReviewDecision = "rejected";
-    let reason = "non_tty";
-    if (this.#io.isTTY) {
-      const prefix = proposal.previewHash.slice(0, 6);
-      let answer = "";
-      try {
-        answer = await this.#io.readLine(
-          `\n审批：输入 preview_hash 前 6 位 ${prefix} 表示批准，输入 n 表示拒绝: `,
-        );
-      } catch (error) {
-        if (!(error instanceof CliEofError)) throw error;
-        reason = "eof";
-      }
-      if (answer.trim().toLowerCase() === prefix.toLowerCase()) {
-        decision = "approved";
-        reason = "hash_prefix_match";
-      } else {
-        reason = answer.trim().toLowerCase() === "n" ? "explicit_reject" : "confirmation_mismatch";
-      }
-    }
+  #finishReview(proposal: ProposalView, decision: ReviewDecision, reason: string, summaryHash?: string): ReviewOutcome {
     this.#audit.write("approval.decision", {
       proposalId: proposal.proposalId,
       previewHash: proposal.previewHash,
@@ -436,9 +514,152 @@ class ReviewedBackend implements DqToolBackend {
       reason,
     });
     this.#io.stdout.write(decision === "approved"
-      ? "已记录批准；模型仍需调用 commit_plan，真正的提交由宿主执行。\n"
+      ? "已批准；宿主将用完整 preview_hash 提交。\n"
       : "已拒绝；数据不会改变。\n");
-    return decision;
+    return decision === "approved"
+      ? { decision, proposalSummarySha256: summaryHash }
+      : { decision };
+  }
+
+  async #review(proposal: ProposalView): Promise<ReviewOutcome> {
+    const columns = terminalColumns(this.#io);
+    const view = parseApprovalView(proposal.approvalView);
+    if (!view || view.proposal_id !== proposal.proposalId || view.preview_hash !== proposal.previewHash) {
+      const reason = !view ? "view_missing_or_invalid" : "view_result_mismatch";
+      return await this.#reviewFallback(proposal, reason);
+    }
+    this.#audit.write("approval_view_shown", {
+      proposalId: proposal.proposalId,
+      proposalSummarySha256: view.proposal_summary_sha256,
+      schemaVersion: view.schema_version,
+    });
+    this.#io.stdout.write("\n" + renderApprovalCard(view, columns));
+    if (!this.#io.isTTY) {
+      this.#audit.write("approval_unavailable_non_tty", { proposalId: proposal.proposalId });
+      return this.#finishReview(proposal, "rejected", "non_tty");
+    }
+
+    let state: ApprovalState = { attempts: 0 };
+    while (true) {
+      let answer: string;
+      try {
+        answer = await this.#io.readLine("审批 > ");
+      } catch (error) {
+        if (!(error instanceof CliEofError)) throw error;
+        this.#audit.write("approval_aborted", { proposalId: proposal.proposalId, reason: "eof" });
+        return this.#finishReview(proposal, "rejected", "eof");
+      }
+      const transition = nextApprovalAction(answer, state, view.preview_hash, view.steps.length);
+      if (transition.state.attempts > state.attempts) {
+        this.#audit.write("approval_prefix_mismatch", {
+          proposalId: proposal.proposalId,
+          attempt: transition.state.attempts,
+        });
+      }
+      state = transition.state;
+      const action = transition.action;
+      if (action.kind === "approve") {
+        this.#audit.write("approval_prefix_ok", { proposalId: proposal.proposalId, attempt: state.attempts + 1 });
+        return this.#finishReview(proposal, "approved", "hash_prefix_match", view.proposal_summary_sha256);
+      }
+      if (action.kind === "reject") {
+        this.#audit.write("approval_rejected", {
+          proposalId: proposal.proposalId,
+          reason: action.reason,
+        });
+        return this.#finishReview(proposal, "rejected", action.reason === "max_attempts" ? "max_attempts" : "explicit_reject");
+      }
+      if (action.kind === "invalid") {
+        this.#io.stdout.write(`\n${escapeUnsafeText(action.message)}\n`);
+        continue;
+      }
+      if (action.kind === "export_diff") {
+        try {
+          const exported = await this.#bridge.exportPreviewDiff(proposal.proposalId, proposal.previewHash);
+          const body = objectValue(exported);
+          const path = body ? stringValue(body.path) : null;
+          if (!path) {
+            throw new BridgeError("diff_export_failed", "导出结果中没有文件路径");
+          }
+          const lines = body ? integerValue(body.lines) : null;
+          this.#audit.write("diff_exported", { proposalId: proposal.proposalId, path, lines });
+          this.#io.stdout.write(`\n已导出已校验 diff：${escapeUnsafeText(path)}\n`);
+          if (lines !== null) this.#io.stdout.write(`共 ${lines} 行。\n`);
+          this.#io.stdout.write(`查看（不自动打开）：notepad ${powershellLiteral(path)}\n`);
+        } catch (error) {
+          const message = error instanceof BridgeError
+            ? `${error.code}: ${error.message}`
+            : error instanceof Error ? error.message : String(error);
+          this.#audit.write("diff_export_failed", { proposalId: proposal.proposalId, error: message });
+          this.#io.stdout.write(`\n导出失败：${escapeUnsafeText(message)}\n`);
+        }
+        continue;
+      }
+      if (action.section === "help") {
+        this.#audit.write("view_section_shown", { proposalId: proposal.proposalId, section: "help" });
+        this.#io.stdout.write("\n" + renderHelp());
+      } else if (action.section === "risk") {
+        this.#audit.write("view_section_shown", { proposalId: proposal.proposalId, section: "risk" });
+        this.#io.stdout.write("\n" + renderRiskDetails(view));
+      } else if (action.section === "hash") {
+        this.#audit.write("view_section_shown", { proposalId: proposal.proposalId, section: "hash" });
+        this.#io.stdout.write("\n" + renderFullHash(view));
+      } else {
+        this.#audit.write("view_section_shown", {
+          proposalId: proposal.proposalId,
+          section: "step",
+          step: action.index + 1,
+        });
+        this.#io.stdout.write("\n" + renderStepDetails(view, action.index));
+      }
+    }
+  }
+
+  async #reviewFallback(proposal: ProposalView, reason: string): Promise<ReviewOutcome> {
+    const columns = terminalColumns(this.#io);
+    this.#audit.write("approval_view_fallback", { proposalId: proposal.proposalId, reason });
+    this.#io.stdout.write("\n" + renderFallback(proposal.summary, columns));
+    if (!this.#io.isTTY) {
+      this.#audit.write("approval_unavailable_non_tty", { proposalId: proposal.proposalId });
+      return this.#finishReview(proposal, "rejected", "non_tty");
+    }
+    const prefix = proposal.previewHash.slice(0, 6);
+    let attempts = 0;
+    while (true) {
+      let answer: string;
+      try {
+        answer = await this.#io.readLine(
+          `\n审批（回退视图）：输入 preview_hash 前 6 位 ${prefix} 表示批准，输入 n 表示拒绝: `,
+        );
+      } catch (error) {
+        if (!(error instanceof CliEofError)) throw error;
+        this.#audit.write("approval_aborted", { proposalId: proposal.proposalId, reason: "eof" });
+        return this.#finishReview(proposal, "rejected", "eof");
+      }
+      const normalized = answer.trim().toLowerCase();
+      if (normalized === prefix.toLowerCase()) {
+        this.#audit.write("approval_prefix_ok", { proposalId: proposal.proposalId, attempt: attempts + 1 });
+        return this.#finishReview(proposal, "approved", "hash_prefix_match");
+      }
+      if (normalized === "n" || normalized === "reject" || normalized === "q") {
+        this.#audit.write("approval_rejected", { proposalId: proposal.proposalId, reason: "user" });
+        return this.#finishReview(proposal, "rejected", "explicit_reject");
+      }
+      if (/^[0-9a-f]+$/i.test(answer.trim())) {
+        attempts += 1;
+        this.#audit.write("approval_prefix_mismatch", {
+          proposalId: proposal.proposalId,
+          attempt: attempts,
+        });
+        if (attempts >= 3) {
+          this.#audit.write("approval_rejected", { proposalId: proposal.proposalId, reason: "max_attempts" });
+          return this.#finishReview(proposal, "rejected", "max_attempts");
+        }
+        this.#io.stdout.write(`哈希前缀不匹配；还可尝试 ${3 - attempts} 次。\n`);
+        continue;
+      }
+      this.#io.stdout.write("未批准。请输入 6 位哈希前缀，或输入 n 拒绝。\n");
+    }
   }
 }
 
@@ -450,8 +671,13 @@ function attachEventRenderer(session: Awaited<ReturnType<typeof createDqSession>
       return;
     }
     if (event.type === "message_end") {
-      const text = messageText(event.message);
-      if (text) audit.write("assistant.message", { text });
+      const role = typeof event.message?.role === "string" ? event.message.role : "unknown";
+      if (role === "assistant") {
+        const text = messageText(event.message);
+        if (text) audit.write("assistant.message", { text });
+      } else if (role !== "user") {
+        audit.write("pi.message_end", { role });
+      }
       return;
     }
     if (event.type === "tool_execution_start") {
@@ -489,7 +715,7 @@ async function runPrompt(
   text: string,
 ): Promise<boolean> {
   audit.write("user.message", { text });
-  io.stdout.write(`\n你> ${escapeUnsafeText(text)}\n`);
+  io.stdout.write("\n");
   let turnError: string | undefined;
   const unsubscribe = session.subscribe((event: any) => {
     if (event.type !== "message_end" || event.message?.role !== "assistant") return;
@@ -554,7 +780,7 @@ export async function runCli(argv: string[] = process.argv.slice(2), dependencie
 
     const status = await bridge.workspaceStatus();
     const { modelRuntime, model } = await resolveModel(options.agentDir, options.model);
-    const backend = new ReviewedBackend(bridgeBackend(bridge, undefined), bridge, io, audit);
+    const backend = new HostPolicyBackend(bridgeBackend(bridge, undefined), bridge, io, audit);
     session = await createDqSession({
       cwd: options.workspace,
       agentDir: options.agentDir,
@@ -572,6 +798,7 @@ export async function runCli(argv: string[] = process.argv.slice(2), dependencie
     io.stdout.write("输入 /help 查看人类命令；审批必须输入预览哈希前缀。\n");
 
     if (options.task) {
+      io.stdout.write(`\n任务: ${escapeUnsafeText(options.task)}\n`);
       const turnOk = await runPrompt(session, io, audit, options.task);
       if (options.once) {
         exitCode = turnOk ? 0 : 1;
