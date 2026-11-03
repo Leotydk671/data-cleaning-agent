@@ -41,9 +41,11 @@ dq --workspace .dq status
 | `diff <proposal_id>` | 展示经过宿主重新校验的预览、风险、影响和变更清单 | 否 |
 | `approve <proposal_id>` | 人类确认预览哈希前缀后，审批并提交 | 是 |
 | `commit <proposal_id>` | 提交不需要审批的提案 | 是 |
-| `verify [--version v_...] [--assertions file]` | 读断言并校验事件链 | 否 |
+| `verify [--version v_...] [--assertions file]` | 读断言并校验事件链；不带 `--assertions` 时只校验事件链，输出 `content_verified: false` | 否 |
 
 > `--mode` 的两个值字面直觉与行为相反：`review` 是最严的逐提案审批档，`guarded` 是较松的风险分级档。权威定义见 [`concepts/02-canonical-terms.md`](../concepts/02-canonical-terms.md) 第 1 节；不要按字面猜。
+
+`verify` 的空断言不再算“通过”。模型侧 `verify` 工具和 Python `AgentSession.verify()` 都要求至少一条断言；只有管理 CLI 在不带 `--assertions` 时保留“仅校验事件链”的模式，并明确标成 `content_verified: false`。两者不能混读：事件链完整只说明日志没断，不说明数据内容正确。
 
 Python 管理 CLI 没有回滚命令；回滚是宿主/人类动作，在智能体 CLI 的 `/revert` 中使用，或由宿主代码调用 `HostControl.revert()`。
 
@@ -71,6 +73,7 @@ node "$root\agent\src\cli.ts" `
 | `--mode review|guarded` | 逐提案审批档（默认）或风险分级档 |
 | `--model <provider/model>` | 模型引用；provider 和凭据配置放在 `--agent-dir` |
 | `--agent-dir <path>` | 模型/凭据配置目录；默认 `agent/.pi-agent/` |
+| `--labels <path>` | 审批卡证据文案配置；默认读 `<agent-dir>/approval-labels.json`，文件不存在时用内置文案 |
 | `--python <path>` | dq_core 使用的 Python；默认项目内 `.conda` |
 | `--task <text>` | 首个任务；也可以直接写位置参数 |
 | `--once` | 只跑首个任务后退出 |

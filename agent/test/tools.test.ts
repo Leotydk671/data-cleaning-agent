@@ -114,6 +114,23 @@ test("the model tool set has no commit tool and rejects approval fields", async 
   );
 });
 
+test("verify schema enumerates supported assertions and rejects empty calls", () => {
+  const tools = buildDqTools(bridgeBackend({ callTool: async () => ({}) }));
+  const parameters = tool(tools, "verify").parameters;
+
+  assert.equal(Value.Check(parameters, { assertions: [{ kind: "row_count_leq", value: 5 }] }), true);
+  assert.equal(Value.Check(parameters, { assertions: [{ kind: "unique", columns: ["id"] }] }), true);
+  assert.equal(Value.Check(parameters, { assertions: [{ kind: "no_nulls", columns: ["id", "note"] }] }), true);
+  assert.equal(Value.Check(parameters, { assertions: [{ kind: "columns_exist", columns: ["id"] }] }), true);
+  assert.equal(
+    Value.Check(parameters, { assertions: [{ kind: "distinct_values", column: "country", values: ["US"] }] }),
+    false,
+    "unsupported assertion kinds must not pass the schema",
+  );
+  assert.equal(Value.Check(parameters, { assertions: [] }), false, "empty assertions must be rejected");
+  assert.equal(Value.Check(parameters, {}), false, "assertions are required");
+});
+
 test("the plan schema matches the python operator set exactly", () => {
   const script = [
     "import json",

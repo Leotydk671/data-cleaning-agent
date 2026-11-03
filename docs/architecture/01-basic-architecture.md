@@ -4,7 +4,7 @@
 >
 > **安全基线**：四条已拍板决定的对抗分析见 `02-four-decisions-adversarial-review.md`；fail-closed 不变量见 `03-must-not-happen.md`；审批、证据、风险与工具边界的 P0 封口见 `04-agent-side-p0-gates.md`。实现时以 `03` 的不变量和 `04` 的出口封堵为准；本文中“审批发生在计划阶段”的描述已被 `04` 收紧为“审批预览后的实际 diff”。
 >
-> **实现状态（2026-11-03）**：Python 安全内核、管理面 `dq` CLI、Pi 宿主骨架（含 A-lite 桥）和智能体最薄 CLI 已落地；Python 106 项、Node 59 项测试通过。当前只开放 `review` 与 `guarded`，`auto` 被代码拒绝。模型只看到 5 个领域工具 + `ask_user`，共 6 个；`commit_plan` 不是模型工具，宿主在预览获批后直接提交。`88API/claude-opus-5-5` 已在 `a2-run-04` 完成一次方案 A 真人验收：模型只调用 `inspect/detect/profile/propose_plan/verify/detect`，没有提交工具；用户输入哈希前缀后由宿主提交 `v_d829...`。`xteristic` 当前因上游 502 不可用。清洗效果目前只有 5 行合成数据，仍需重复实验。`revert`、审批和 `publish` 都是宿主/人类专用。完整差异与残余风险见 `05-p0-implementation-status.md`；结构化澄清请求见 `08-clarification-requests.md`。
+> **实现状态（2026-11-03）**：Python 安全内核、管理面 `dq` CLI、Pi 宿主骨架（含 A-lite 桥）和智能体最薄 CLI 已落地；Python 116 项、Node 77 项测试通过。当前只开放 `review` 与 `guarded`，`auto` 被代码拒绝。模型只看到 5 个领域工具 + `ask_user`，共 6 个；`commit_plan` 不是模型工具，宿主在预览获批后直接提交。`Claude Opus 5.5` 已在 `a2-run-04` 完成一次方案 A 真人验收：模型只调用 `inspect/detect/profile/propose_plan/verify/detect`，没有提交工具；用户输入哈希前缀后由宿主提交 `v_d829...`。2026-11-03 下午又跑了 3 次 A2，但三次条件不同，只算链路与行为观察，不是可比实验；结论见 `../worklog/2026-11-03.md`。清洗效果目前只有 5 行合成数据，仍需重复实验。`revert`、审批和 `publish` 都是宿主/人类专用。完整差异与残余风险见 `05-p0-implementation-status.md`；结构化澄清请求见 `08-clarification-requests.md`。
 
 **建议阅读顺序**：1–4 节先建立整体图景；5–7 节看组件分工与审批；8–9 节看工程边界和数据契约；10–13 节查名词、误解和自检。
 

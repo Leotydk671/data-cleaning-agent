@@ -7,6 +7,16 @@
  * backend; the six-character prefix here only proves that the human saw it.
  */
 
+import {
+  DEFAULT_EVIDENCE_LABELS,
+  EVIDENCE_STATUSES,
+  describeEvidence,
+  type EvidenceLabels,
+  type EvidenceStatus,
+} from "./approval-labels.ts";
+
+export type { EvidenceStatus } from "./approval-labels.ts";
+
 export type TypedValueType = "string" | "number" | "bool" | "datetime" | "null";
 
 export interface TypedValue {
@@ -54,6 +64,8 @@ export interface ApprovalView {
     summary: string;
     changed_cells: number;
     evidence_ids: string[];
+    evidence_status: EvidenceStatus;
+    evidence_kinds: string[];
   }>;
   steps_omitted: number;
   changes: {
@@ -68,6 +80,9 @@ export interface ApprovalView {
   };
   warnings: Array<{ code: string; message: string; step_id: string | null }>;
   warnings_omitted: number;
+  assumptions?: string[];
+  assumptions_omitted?: number;
+  unexpressible?: { reason: string; detail: string } | null;
   diff_ref: { kind: string; run_id: string };
 }
 
@@ -189,6 +204,10 @@ export function parseApprovalView(raw: unknown): ApprovalView | null {
     const changed = integer(row.changed_cells);
     const evidence = stringArray(row.evidence_ids);
     if (changed === null || !evidence) return null;
+    const evidenceStatus = row.evidence_status === undefined ? "unknown" : row.evidence_status;
+    if (typeof evidenceStatus !== "string" || !EVIDENCE_STATUSES.includes(evidenceStatus as EvidenceStatus)) return null;
+    const evidenceKinds = row.evidence_kinds === undefined ? [] : stringArray(row.evidence_kinds);
+    if (!evidenceKinds) return null;
     steps.push({
       step_id: row.step_id,
       column: row.column as string | null,
@@ -196,6 +215,8 @@ export function parseApprovalView(raw: unknown): ApprovalView | null {
       summary: row.summary,
       changed_cells: changed,
       evidence_ids: evidence,
+      evidence_status: evidenceStatus as EvidenceStatus,
+      evidence_kinds: evidenceKinds,
     });
   }
   const changes: ApprovalView["changes"] = { shown: [], omitted: changesOmitted };
@@ -217,6 +238,18 @@ export function parseApprovalView(raw: unknown): ApprovalView | null {
   }
   const stepsOmitted = integer(body.steps_omitted);
   if (stepsOmitted === null) return null;
+  const assumptions = body.assumptions === undefined ? [] : stringArray(body.assumptions);
+  if (!assumptions) return null;
+  const assumptionsOmitted = body.assumptions_omitted === undefined
+    ? 0
+    : integer(body.assumptions_omitted);
+  if (assumptionsOmitted === null) return null;
+  let unexpressible: ApprovalView["unexpressible"] = null;
+  if (body.unexpressible !== undefined && body.unexpressible !== null) {
+    const raw = record(body.unexpressible);
+    if (!raw || typeof raw.reason !== "string" || typeof raw.detail !== "string") return null;
+    unexpressible = { reason: raw.reason, detail: raw.detail };
+  }
   if (typeof target.kind !== "string" || typeof target.dataset_id !== "string" ||
       typeof target.base_version !== "string" || typeof target.writes_to !== "string") return null;
   if (typeof diffRef.kind !== "string" || typeof diffRef.run_id !== "string") return null;
@@ -254,6 +287,9 @@ export function parseApprovalView(raw: unknown): ApprovalView | null {
     changes,
     warnings,
     warnings_omitted: warningsOmitted,
+    assumptions,
+    assumptions_omitted: assumptionsOmitted,
+    unexpressible,
     diff_ref: { kind: diffRef.kind, run_id: diffRef.run_id },
   };
 }
@@ -365,7 +401,25 @@ function shortHash(hash: string): string {
   return sanitize(hash.slice(0, 6));
 }
 
-export function renderApprovalCard(view: ApprovalView, columns = 100): string {
+function evidenceMarker(status: EvidenceStatus, labels: EvidenceLabels): string {
+  return labels[status].marker;
+}
+
+function evidenceDescription(step: ApprovalView["steps"][number], labels: EvidenceLabels): string {
+  const kinds = step.evidence_kinds.map((item) => sanitize(item));
+  const ids = step.evidence_ids.map((item) => sanitize(item));
+  return describeEvidence(
+    labels[step.evidence_status],
+    kinds,
+    ids,
+  );
+}
+
+export function renderApprovalCard(
+  view: ApprovalView,
+  columns = 100,
+  labels: EvidenceLabels = DEFAULT_EVIDENCE_LABELS,
+): string {
   const width = Math.max(64, Math.min(120, columns));
   const impact = view.impact;
   const titleLeft = `== 数据质量变更审批  ${sanitize(view.proposal_id)} `;
@@ -392,16 +446,27 @@ export function renderApprovalCard(view: ApprovalView, columns = 100): string {
 
   const columnWidth = width >= 96 ? 22 : 16;
   const summaryWidth = width >= 96 ? 42 : 30;
-  lines.push(`${pad("步骤", 6)}${pad("列", columnWidth)}${pad("操作", summaryWidth)}改动`);
+  lines.push(`${pad("步骤", 6)}${pad("列", columnWidth)}${pad("操作", summaryWidth)}${pad("证据", 8)}改动`);
   view.steps.forEach((step, index) => {
     lines.push(
       pad(String(index + 1), 6) +
       pad(step.column === null ? "<none>" : dataLabel(step.column), columnWidth) +
       pad(sanitize(step.summary), summaryWidth) +
+      pad(evidenceMarker(step.evidence_status, labels), 8) +
       String(step.changed_cells),
     );
   });
   if (view.steps_omitted > 0) lines.push(`… 另有 ${view.steps_omitted} 个步骤未展示`);
+  if (view.steps.length) {
+    lines.push(...wrap(
+      `证据标记：${labels.required_present.marker}=已附证据未核实真伪；` +
+      `${labels.required_missing.marker}=要求但缺失；` +
+      `${labels.no_independent_evidence.marker}=人工指定值；` +
+      `${labels.not_required.marker}=确定性变换`,
+      width - 6,
+      "      ",
+    ));
+  }
   lines.push(rule(width));
 
   const riskRows = view.risk.reasons.slice(0, 3);
@@ -424,6 +489,24 @@ export function renderApprovalCard(view: ApprovalView, columns = 100): string {
       impact.added_columns.length ? `新增列 ${impact.added_columns.length + impact.added_columns_omitted}` : "",
     ].filter(Boolean).join("  ");
     lines.push(`结构  ${structural}`);
+  }
+  const assumptions = view.assumptions ?? [];
+  const unexpressible = view.unexpressible ?? null;
+  if (assumptions.length || unexpressible) {
+    lines.push(rule(width));
+    lines.push("假设与限制（批准即确认）");
+    for (const item of assumptions) {
+      lines.push(...wrap(`- ${item}`, width - 4, "  "));
+    }
+    if ((view.assumptions_omitted ?? 0) > 0) {
+      lines.push(`  … 另有 ${view.assumptions_omitted} 条假设未展示`);
+    }
+    if (unexpressible) {
+      lines.push(...wrap(`做不到：${unexpressible.reason}`, width - 4, "  "));
+      if (unexpressible.detail) {
+        lines.push(...wrap(unexpressible.detail, width - 8, "      "));
+      }
+    }
   }
   lines.push(rule(width));
 
@@ -450,7 +533,11 @@ export function renderApprovalCard(view: ApprovalView, columns = 100): string {
   return lines.join("\n") + "\n";
 }
 
-export function renderStepDetails(view: ApprovalView, index: number): string {
+export function renderStepDetails(
+  view: ApprovalView,
+  index: number,
+  labels: EvidenceLabels = DEFAULT_EVIDENCE_LABELS,
+): string {
   const step = view.steps[index];
   if (!step) return `没有第 ${index + 1} 个步骤。\n`;
   const lines = [
@@ -458,7 +545,7 @@ export function renderStepDetails(view: ApprovalView, index: number): string {
     `列：${step.column === null ? "<none>" : dataLabel(step.column)}`,
     `操作：${sanitize(step.op)} ${sanitize(step.summary)}`,
     `改动单元格：${step.changed_cells}`,
-    `证据：${step.evidence_ids.length ? step.evidence_ids.map((item) => sanitize(item)).join(", ") : "<none>"}`,
+    `证据：${evidenceDescription(step, labels)}`,
   ];
   const events = view.changes.shown.filter((change) => change.step_id === step.step_id);
   if (events.length) {

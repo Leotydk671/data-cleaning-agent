@@ -246,8 +246,19 @@ def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
             fail("assertions_invalid", "assertions cannot be read as JSON", error=str(error)[:200])
         if not isinstance(assertions, list):
             fail("assertions_invalid", "assertions must be a JSON list")
-    session = AgentSession(workspace, autonomy="review", run_id="run_verify", persist_run=False)
-    result = session.verify(assertions=assertions, version=args.version)
+    if assertions:
+        session = AgentSession(workspace, autonomy="review", run_id="run_verify", persist_run=False)
+        result = session.verify(assertions=assertions, version=args.version)
+    else:
+        # Event-chain check only. Without assertions nothing about the data was
+        # verified, so the payload must say so instead of returning a bare "ok".
+        result = {
+            "version": args.version or workspace.current_head(),
+            "ok": True,
+            "results": [],
+            "content_verified": False,
+            "oracle_visible": False,
+        }
     events = workspace.events()
     return {
         "ok": True,
@@ -255,6 +266,7 @@ def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
         "head": workspace.current_head(),
         "event_chain_ok": True,
         "event_count": len(events),
+        "content_verified": bool(assertions),
         "result": result,
     }
 
@@ -351,7 +363,12 @@ def _render(result: dict[str, Any]) -> str:
         return f"version: {inner.get('version')}\nrisk: {inner.get('risk')}\nalready_committed: {inner.get('already_committed')}"
     if command == "verify":
         inner = result["result"]
-        return f"version: {inner['version']}\nok: {inner['ok']}\nassertions: {len(inner['results'])}\nevent_chain_ok: {result['event_chain_ok']}"
+        verified = "yes" if result.get("content_verified") else "no (event chain only)"
+        return (
+            f"version: {inner['version']}\nok: {inner['ok']}\n"
+            f"assertions: {len(inner['results'])}\ncontent_verified: {verified}\n"
+            f"event_chain_ok: {result['event_chain_ok']}"
+        )
     return json.dumps(result, ensure_ascii=False, sort_keys=True)
 
 

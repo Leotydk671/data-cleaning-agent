@@ -82,12 +82,20 @@ def proposal_with_steps(steps: list[dict], *, risk: str = "R3", flags: list[dict
     }
 
 
-def step(step_id: str, changed_cells: int, events: list[dict], column: str = "note") -> dict:
+def step(
+    step_id: str,
+    changed_cells: int,
+    events: list[dict],
+    column: str = "note",
+    *,
+    op: str = "normalize_text",
+    evidence_ids: list[str] | None = None,
+) -> dict:
     return {
         "step_id": step_id,
-        "op": "normalize_text",
+        "op": op,
         "params": {"column": column, "operations": ["trim", "lower"]},
-        "evidence_ids": [],
+        "evidence_ids": evidence_ids or [],
         "scope_hit_count": changed_cells,
         "scope_rid_digest": "d" * 64,
         "diff": {
@@ -104,6 +112,26 @@ def step(step_id: str, changed_cells: int, events: list[dict], column: str = "no
             ],
         },
     }
+
+
+def test_steps_explain_evidence_status_without_recomputing_the_gate() -> None:
+    evidence_id = "ev_" + "a" * 24
+    steps = [
+        step("s1", 1, [typed_event("s1", 1)], op="normalize_text"),
+        step("s2", 1, [typed_event("s2", 2)], op="set_cell"),
+        step("s3", 1, [typed_event("s3", 3)], op="standardize_missing", evidence_ids=[evidence_id]),
+        step("s4", 1, [typed_event("s4", 4)], op="standardize_missing"),
+    ]
+    view = build_approval_view(
+        proposal_with_steps(steps),
+        run_id="run_test",
+        dataset_id="ds_test",
+        proposal_summary_sha256="e" * 64,
+    )
+    statuses = [row["evidence_status"] for row in view["steps"]]
+    assert statuses == ["not_required", "no_independent_evidence", "required_present", "required_missing"]
+    assert view["steps"][2]["evidence_kinds"] == ["missing_sentinel_analysis"]
+    assert view["steps"][2]["evidence_ids"] == [evidence_id]
 
 
 def test_view_copies_risk_and_flags_without_recomputing() -> None:
@@ -245,6 +273,42 @@ def test_expected_proposal_summary_hash_is_checked_before_commit(tmp_path: Path)
         )
     assert captured.value.code == "approval_view_stale"
     assert workspace.current_head() == before
+
+def test_view_surfaces_plan_assumptions_and_unexpressible_limits() -> None:
+    steps = [step("s1", 1, [typed_event("s1", 1)])]
+    proposal = proposal_with_steps(steps)
+    proposal["plan"] = {
+        "uncertain": ["country 选 US：US/USA 2:2", "源数据无时区，假设 UTC"],
+        "cannot_express": {"reason": "不能指定显示格式", "detail": "算子只能改变类型"},
+    }
+    view = build_approval_view(
+        proposal,
+        run_id="run_test",
+        dataset_id="ds_test",
+        proposal_summary_sha256="e" * 64,
+    )
+    assert view["assumptions"] == ["country 选 US：US/USA 2:2", "源数据无时区，假设 UTC"]
+    assert view["assumptions_omitted"] == 0
+    assert view["unexpressible"] == {
+        "reason": "不能指定显示格式",
+        "detail": "算子只能改变类型",
+    }
+
+
+def test_view_limits_and_counts_omitted_assumptions() -> None:
+    steps = [step("s1", 1, [typed_event("s1", 1)])]
+    proposal = proposal_with_steps(steps)
+    proposal["plan"] = {"uncertain": [f"assumption {index}" for index in range(7)], "cannot_express": None}
+    view = build_approval_view(
+        proposal,
+        run_id="run_test",
+        dataset_id="ds_test",
+        proposal_summary_sha256="e" * 64,
+    )
+    assert len(view["assumptions"]) == 5
+    assert view["assumptions_omitted"] == 2
+    assert view["unexpressible"] is None
+
 
 def test_model_view_is_terse_and_whitelisted() -> None:
     steps = [step("s1", 2, [typed_event("s1", 1), typed_event("s1", 2)])]

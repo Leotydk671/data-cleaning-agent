@@ -111,6 +111,25 @@ def test_cli_full_interactive_approval_flow(tmp_path: Path, capsys, monkeypatch)
     assert code == 0
     assert payload["event_chain_ok"] is True
     assert payload["result"]["ok"] is True
+    assert payload["content_verified"] is False
+    assert payload["result"]["content_verified"] is False
+
+
+def test_cli_verify_with_assertions_reports_content_verified(tmp_path: Path, capsys) -> None:
+    workspace = make_workspace(tmp_path)
+    assertions = tmp_path / "assertions.json"
+    assertions.write_text(json.dumps([{"kind": "row_count_leq", "value": 2}]), encoding="utf-8")
+
+    code, payload = run_json(capsys, [
+        "--workspace", str(workspace.root), "--json", "verify",
+        "--assertions", str(assertions),
+    ])
+
+    assert code == 0
+    assert payload["content_verified"] is True
+    assert payload["result"]["content_verified"] is True
+    assert payload["result"]["ok"] is True
+    assert len(payload["result"]["results"]) == 1
 
 
 def test_cli_approve_requires_a_tty(tmp_path: Path, capsys) -> None:

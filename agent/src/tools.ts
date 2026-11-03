@@ -141,6 +141,26 @@ const Precondition = Type.Union([
   Type.Object({ kind: Type.Literal("unique"), columns: Type.Array(ColumnName, { minItems: 1 }) }, { additionalProperties: false }),
 ]);
 
+const VerifyColumns = Type.Array(ColumnName, { minItems: 1, maxItems: 100 });
+const VerifyAssertion = Type.Union([
+  Type.Object({
+    kind: Type.Literal("row_count_leq"),
+    value: Type.Integer({ minimum: 0 }),
+  }, { additionalProperties: false }),
+  Type.Object({
+    kind: Type.Literal("unique"),
+    columns: VerifyColumns,
+  }, { additionalProperties: false }),
+  Type.Object({
+    kind: Type.Literal("no_nulls"),
+    columns: VerifyColumns,
+  }, { additionalProperties: false }),
+  Type.Object({
+    kind: Type.Literal("columns_exist"),
+    columns: VerifyColumns,
+  }, { additionalProperties: false }),
+]);
+
 const Step = Type.Object({
   step_id: Type.String({ minLength: 1, maxLength: 128 }),
   op: OpName,
@@ -271,11 +291,12 @@ export function buildDqTools(backend: DqToolBackend) {
       name: "verify",
       label: "Verify",
       description:
-        "Assert facts about a version without changing anything. Omit `assertions` to check the event chain and current head. " +
-        "Use it to confirm that a committed change actually did what you claimed.",
+        "Assert facts about a version without changing anything. At least one assertion is required; " +
+        "supported kinds are `row_count_leq` ({kind,value}), and `unique` / `no_nulls` / `columns_exist` " +
+        "({kind,columns}). Use it to confirm that a committed change actually did what you claimed.",
       promptSnippet: "verify — assert facts about a version.",
       parameters: Type.Object({
-        assertions: Type.Optional(Type.Array(Type.Object({}, { additionalProperties: true }), { maxItems: 100 })),
+        assertions: Type.Array(VerifyAssertion, { minItems: 1, maxItems: 100 }),
         version: Type.Optional(Type.String({ pattern: "^v_[0-9a-f]{12,64}$" })),
       }, { additionalProperties: false }),
       execute: forward(backend, "verify"),

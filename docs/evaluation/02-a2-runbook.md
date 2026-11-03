@@ -1,0 +1,125 @@
+# A2 三次运行手册
+
+> 状态：2026-11-03。目标是得到**可复现的原始记录**，不是刷一个分数。
+
+## 1. 这一轮要回答什么
+
+A2 不是“证明智能体能清洗所有数据”，而是回答四个可观察的问题：
+
+1. 在 review 档、真实模型、同一任务下，工具调用是否稳定？
+2. 每次运行需要多少次审批、多少次主动提问？
+3. 计划里的证据覆盖情况如何？哪些步骤没有独立证据？
+4. 逐列改动了什么？延迟和等待时间大概是多少？
+
+**不设质量分数门槛。** 报告只记录事实；语义正确性仍由人和后续 oracle 评测负责。
+
+## 2. 准备
+
+- 数据：先用 `tests/fixtures/a2-small.csv` 或数据组提供的小样本；不要用 test oracle。
+- 模型：`agent/.pi-agent/models.json` 里已配置的真实模型引用，例如 `xteristic/claude-opus-5-5`。
+- 终端：必须在真实 TTY 中运行；CLI 会拒绝非 TTY，避免绕过审批。
+- 工作区：每次用全新目录；脚本拒绝覆盖已存在的工作区。
+- 默认任务文本：`scripts/a2-task-default.txt`（UTF-8）。`scripts/run-a2.ps1` 本身保持纯 ASCII，避免 Windows PowerShell 5.1 把无 BOM 脚本里的中文按 ANSI 读成乱码。
+
+## 3. 一键跑三次
+
+在仓库根目录：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\run-a2.ps1 `
+  -Csv tests\fixtures\a2-small.csv `
+  -Model xteristic/claude-opus-5-5 `
+  -Runs 3 `
+  -Root .tmp\a2-20261103
+```
+
+脚本会：
+
+1. 为每次运行初始化独立工作区；
+2. 启动 `agent/src/cli.ts --mode review`；
+3. 等你在终端里完成任务并输入 `/quit`；
+4. 调用 `scripts/a2_report.py` 生成 `report.json`。
+
+默认任务文件是 `scripts/a2-task-default.txt`。需要换任务时：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\run-a2.ps1 -TaskFile scripts\a2-task-default.txt
+# 或直接传一段任务文本
+powershell -ExecutionPolicy Bypass -File scripts\run-a2.ps1 -Task "只检查，不改数据"
+```
+
+**脚本不会代输审批哈希。** 审批必须由人完成；这是 A2 的前提，不是可以自动化的步骤。
+
+## 4. 每次运行怎么做
+
+三次运行必须使用同一个任务文本，并且使用**同一份追问脚本**，否则不能把差异归因于模型稳定性。建议的任务文本：
+
+```text
+检查并修复这个表里的明显数据质量问题：先报告证据，再提出最小计划；
+不要删除或新增行，除非能说明理由并引用证据。
+```
+
+追问脚本要事先写死，例如：
+
+```text
+第 1 轮：只做上面的任务，不改别的。
+第 2 轮：如果还有空白或大小写问题，先报告证据再修；不要新增列。
+第 3 轮：确认结果，并说明哪些列没有验证。
+```
+
+注意：
+
+- **日期类型转换单独作为一组实验（arm）**，不要混进这三次。它改变列类型、风险和审批负担，和“清洗空白/大小写”不是同一个问题；混在一起会让“哪次更好”无法解释。
+- 三次运行之间不要临时改任务、追加要求或替模型做决定；这些都会污染可比性。
+- 第一次运行前记录模型名、提示词版本和工具清单版本。当前报告只记录模型名，提示词/工具 schema 的哈希尚未写入 `session.start`，属于已知缺口。
+
+操作边界：
+
+- 模型问澄清问题时，按你的真实判断回答；不要为了“让实验好看”而替它选；
+- 审批卡片出现时，先看证据标记，再决定是否输入哈希前缀；
+- 拒绝也是有效数据；拒绝后可以继续对话，让模型改计划；
+- 不要手工改工作区里的数据或提案文件。
+
+## 5. 报告怎么读
+
+`scripts/a2_report.py` 输出：
+
+- `tools`：工具调用次数、按工具分布、错误数、每次工具耗时；
+- `approvals`：审批决定数、提交数、每个提案的决定；
+- `questions`：主动提问和回答数；
+- `timing`：本轮墙钟时间和审批等待；
+- `proposals`：每个提案的步数、改动单元格、风险、证据状态计数、逐列改动。
+
+补充字段：
+
+- `tools.verify_calls` / `tools.verify_without_assertions`：`verify` 调用总数，以及其中没有声明断言、实际没做内容校验的次数；后者必须按“未做内容验证”读，不能当成通过。
+- `questions.prose_questions`：模型在正文里口头提出的问题数。**这是人工计数**，不是自动识别；跑完报告后用 `--prose-questions N` 补记。未提供时报告写“未标注”，不会假装成 0。
+
+审批卡片还会单列“假设与限制（批准即确认）”：模型在 `plan.uncertain` 里写下的假设、以及 `cannot_express` 说明它做不到什么。这些只是展示，不改变审批哈希；批准即表示你接受这些假设。看到这一节时，先读它，再输入哈希前缀。
+
+证据状态的定义见 `docs/architecture/09-replay-and-evidence.md`。卡片默认标记：
+
+- `已附`（`required_present`）：要求证据且已引用；只说明引用通过了内核校验，不说明证据内容支持结论；
+- `缺失!`（`required_missing`）：要求但缺失（正常应在提交前被拒绝）；
+- `无需`（`not_required`）：确定性变换，算子不要求外部证据；
+- `人工`（`no_independent_evidence`）：直接写入指定值，必须由人判断。
+
+文案可以在 `agent/.pi-agent/approval-labels.json` 或 `--labels <path>` 覆盖，但不改变状态码和审批流程。
+
+## 6. 和回放的关系
+
+每次运行后，可以再用回放器检查工具轨迹：
+
+```powershell
+npm --prefix agent run replay -- --workspace <该次工作区的副本> --audit <该次 audit.jsonl>
+```
+
+回放成功说明工具轨迹可复现；它不替代 A2 报告，也不替代人工审批记录。含提交的运行只会回放到第一个提交之前。新日志应带 `session.start.head`、结构化 `question.*`、`approval_view_shown.previewHash` 和失败时的 `error_code`；旧式 `ask_user` 会被标成未验证，需要 `--allow-unverified` 才返回 0。
+
+## 7. 不要做的事
+
+- 不要用 `guarded` 档替代 `review` 档来“省审批”；
+- 不要让脚本或另一个模型代输批准哈希；
+- 不要把三次运行的成功率写成清洗准确率；
+- 不要在 test oracle 可见的环境里跑 A2；
+- 不要覆盖原始工作区或原始审计日志。

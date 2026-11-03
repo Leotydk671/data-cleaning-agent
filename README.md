@@ -7,7 +7,7 @@
 ## 当前状态
 
 - 架构：Pi + A-lite，已确定基础闭环。
-- 实现：Python 安全内核 `src/dq_core/`、Pi 宿主桥、Node 智能体 CLI 和短卡片审批已落地；Python **103**、Node **35** 项测试通过。项目内 `.conda` 和 `.tools/node` 均可自包含运行。
+- 实现：Python 安全内核 `src/dq_core/`、Pi 宿主桥、Node 智能体 CLI、短卡片审批和最小 replay 已落地；Python **109**、Node **74** 项测试通过。项目内 `.conda` 和 `.tools/node` 均可自包含运行。
 - 文档：设计稿与实现状态分开记录；准确边界见 `docs/architecture/05-p0-implementation-status.md`。
 - 数据：由三位队友准备 `public/` 带噪输入与隔离的 `oracle/` 评测底稿；test oracle 留在数据组机器，validation 可按折中方案放本机 `private/`。
 - 工程：开发环境脚本 `scripts/bootstrap-dev.ps1` 使用项目内 `.conda`；Git 已初始化（`main`），远端为 `data-cleaning-agent`；首次导入后进入正常 PR 流程；发布尚未实现。
@@ -49,7 +49,8 @@ python -m dq_core.cli --workspace .dq verify
 - 智能体 CLI 显示内核生成的短卡片；输入卡片上的哈希前 6 位批准，输错最多重试 3 次。`d` 导出已校验 diff，`s/r/h/?` 查看细节。Node 前端不计算风险，只做排版和转义。
 - `commit` 只提交不需要审批的提案；需要审批时明确报 `approval_required`。
 - 脚本只允许 `inspect`、`profile`、`detect`、`propose_plan`、`verify`；`commit_plan` 和 `ask_user` 必须由宿主处理。
-- `ask_user` 的回答只是字符串，永远不会生成审批 token。
+- `ask_user` 的回答是结构化结果（含来源和 `approval: false`），永远不会生成审批 token。
+- `agent/src/replay.ts` 可以不调模型重放工具轨迹；遇到 `approval.commit`/`host.revert` 停止，并把没有真正核对的步骤标成 `unverified`。
 - 智能体 CLI 的 `/revert <version>` 只处理人类命令；模型仍没有回滚工具。
 
 完整命令、脚本 JSON 形状、错误码和威胁模型见 `docs/operations/cli.md`；审批卡片契约见 `agent/protocol/approval-view-v1.md`。
@@ -71,4 +72,4 @@ node "$root\agent\src\cli.ts" --workspace "$root\workspace\my-run" --model "prov
 ```
 
 pytest 的临时目录固定为 `.tmp/pytest`；`.tmp/.gitkeep` 保证干净 checkout 里父目录存在，其余内容仍被 `.gitignore` 排除；因此不需要改系统 `TEMP`。
-最近结果：Python **106 passed**；Node **42 passed**。Node 测试需先把项目内 `.tools\node` 加入 `PATH`。
+最近结果：Python **116 passed**；Node **77 passed**。Node 测试需先把项目内 `.tools\node` 加入 `PATH`。
