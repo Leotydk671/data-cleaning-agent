@@ -1,7 +1,7 @@
 param(
     [string]$Csv = "tests/fixtures/a2-small.csv",
     [string]$Model = "xteristic/claude-opus-5-5",
-    [int]$Runs = 3,
+    [int]$Runs = 5,
     [string]$Root = ".tmp/a2",
     [string]$Task = "",
     [string]$TaskFile = "scripts/a2-task-default.txt",

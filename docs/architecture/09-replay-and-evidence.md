@@ -36,7 +36,7 @@ CLI 的审计日志位于：
 
 | 事件 | 关键字段 | 回放用途 |
 | :--- | :--- | :--- |
-| `session.start` | `workspace`、`mode`、`model`、`head` | 核对工作区起点；`head` 是本轮开始时的 HEAD |
+| `session.start` | `workspace`、`mode`、`model`、`head`、`prompt_sha256`、`tool_contract_sha256` | 核对工作区起点；`head` 是本轮开始时的 HEAD；两个哈希用于确认本轮用的提示词和模型可见工具契约没有漂移 |
 | `tool.start` | `tool`、`tool_call_id`、`args`、`args_sha256`、`args_truncated` | 重放的工具和参数 |
 | `tool.call` | `tool_call_id`、`args_sha256` | 参数哈希的第二次核对（新日志才有） |
 | `tool.end` | `tool_call_id`、`isError`、`result` | 记录的成功/失败和模型侧观察 |

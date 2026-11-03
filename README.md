@@ -72,4 +72,4 @@ node "$root\agent\src\cli.ts" --workspace "$root\workspace\my-run" --model "prov
 ```
 
 pytest 的临时目录固定为 `.tmp/pytest`；`.tmp/.gitkeep` 保证干净 checkout 里父目录存在，其余内容仍被 `.gitignore` 排除；因此不需要改系统 `TEMP`。
-最近结果：Python **116 passed**；Node **77 passed**。Node 测试需先把项目内 `.tools\node` 加入 `PATH`。
+最近结果：Python **119 passed**；Node **78 passed**。Node 测试需先把项目内 `.tools\node` 加入 `PATH`。

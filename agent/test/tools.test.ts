@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { Value } from "typebox/value";
-import { OP_PARAM_KEYS, PLAN_OPS, bridgeBackend, buildDqTools } from "../src/tools.ts";
+import { OP_PARAM_KEYS, PLAN_OPS, bridgeBackend, buildDqTools, toolContractSha256 } from "../src/tools.ts";
+import { SYSTEM_PROMPT, SYSTEM_PROMPT_SHA256 } from "../src/host.ts";
+import { sha256Text } from "../src/audit-format.ts";
 import { bridgeFor, makeWorkspace, pythonPath, setCellPlan, utf8Env } from "./helpers.ts";
 
 function tool(tools, name) {
@@ -145,4 +147,13 @@ test("the plan schema matches the python operator set exactly", () => {
   for (const op of PLAN_OPS) {
     assert.deepEqual([...OP_PARAM_KEYS[op]].sort(), python.params[op], "params drifted for " + op);
   }
+});
+
+test("reproducibility hashes are stable and cover the model-visible contract", () => {
+  const first = toolContractSha256();
+
+  assert.match(first, /^[0-9a-f]{64}$/);
+  assert.equal(first, toolContractSha256(), "tool contract hash must be deterministic");
+  assert.match(SYSTEM_PROMPT_SHA256, /^[0-9a-f]{64}$/);
+  assert.equal(SYSTEM_PROMPT_SHA256, sha256Text(SYSTEM_PROMPT));
 });

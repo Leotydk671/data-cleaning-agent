@@ -40,3 +40,7 @@ export function isClippedAudit(text: string): boolean {
 export function sha256Json(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex");
 }
+
+export function sha256Text(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}

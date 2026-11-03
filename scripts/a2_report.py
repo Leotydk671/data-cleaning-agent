@@ -18,7 +18,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from dq_core.approval_view import evidence_status  # noqa: E402
+from dq_core.approval_view import evidence_status, semantic_commitments  # noqa: E402
 from dq_core.workspace import Workspace  # noqa: E402
 
 
@@ -129,11 +129,22 @@ def summarize_proposal(proposal: dict[str, Any]) -> dict[str, Any]:
     required_total = required_present + required_missing
     summary = proposal.get("diff_summary") if isinstance(proposal.get("diff_summary"), dict) else {}
     flags = proposal.get("flags") if isinstance(proposal.get("flags"), list) else []
+    plan = proposal.get("plan") if isinstance(proposal.get("plan"), dict) else {}
+    uncertain = plan.get("uncertain") if isinstance(plan.get("uncertain"), list) else []
+    cannot_express = plan.get("cannot_express") if isinstance(plan.get("cannot_express"), dict) else None
+    commitments = semantic_commitments(proposal)
     return {
         "proposal_id": proposal.get("proposal_id"),
         "base_version": proposal.get("base_version"),
         "risk": proposal.get("risk"),
         "needs_approval": proposal.get("needs_approval"),
+        "policy_version": proposal.get("policy_version"),
+        "engine_version": proposal.get("engine_version"),
+        "opset_version": proposal.get("opset_version"),
+        "uncertain_count": len(uncertain),
+        "semantic_commitment_count": len(commitments),
+        "assumptions_disclosed": len(commitments) + len(uncertain),
+        "cannot_express": cannot_express is not None,
         "steps": len(steps),
         "changed_cells": int(summary.get("changed_cells", 0) or 0),
         "rows_before": int(summary.get("rows_before", 0) or 0),
@@ -217,6 +228,8 @@ def build_report(workspace: Path, audit: Path, prose_questions: int | None = Non
 
     decisions = [event for event in events if event.get("type") == "approval.decision"]
     commits = [event for event in events if event.get("type") == "approval.commit"]
+    model_retries = [event for event in events if event.get("type") == "pi.auto_retry_start"]
+    model_errors = [event for event in events if event.get("type") == "agent.error"]
     structured_questions = [
         event for event in events
         if event.get("type") == "question.asked"
@@ -256,6 +269,8 @@ def build_report(workspace: Path, audit: Path, prose_questions: int | None = Non
         "run_id": run_id,
         "model": session_start.get("model"),
         "mode": session_start.get("mode"),
+        "prompt_sha256": session_start.get("prompt_sha256"),
+        "tool_contract_sha256": session_start.get("tool_contract_sha256"),
         "head_at_start": session_start.get("head"),
         "head_now": head_now,
         "task": [event.get("text") for event in user_messages],
@@ -277,6 +292,14 @@ def build_report(workspace: Path, audit: Path, prose_questions: int | None = Non
                 for event in decisions
             ],
         },
+        "model_stability": {
+            "retries": len(model_retries),
+            "failed_turns": len(model_errors),
+            "error_messages": [
+                str(event.get("message", ""))[:300] for event in model_errors
+            ],
+            "protocol_clean": not model_retries and not model_errors,
+        },
         "questions": {
             "asked": len(questions),
             "answered": len(answered),
@@ -297,6 +320,14 @@ def render(report: dict[str, Any]) -> str:
     lines.append(f"工作区: {report['workspace']}")
     lines.append(f"审计日志: {report['audit']}")
     lines.append(f"模型: {report['model']}   模式: {report['mode']}   run: {report['run_id']}")
+    prompt_hash = report.get("prompt_sha256")
+    tools_hash = report.get("tool_contract_sha256")
+    if prompt_hash or tools_hash:
+        def short(value: str | None) -> str:
+            return value[:12] + "…" if value else "<未记录>"
+        lines.append(f"可复现: prompt {short(prompt_hash)}   工具契约 {short(tools_hash)}")
+    else:
+        lines.append("可复现: <旧日志未记录 prompt / 工具契约哈希>")
     lines.append(f"起点 HEAD: {report['head_at_start'] or '<未记录>'}")
     lines.append(f"当前 HEAD: {report['head_now'] or '<未知>'}")
     if report["task"]:
@@ -319,6 +350,16 @@ def render(report: dict[str, Any]) -> str:
     lines.append(f"审批: {approvals['decisions']} 次决定，{approvals['commits']} 次提交")
     for item in approvals["decisions_detail"]:
         lines.append(f"  - {item['proposal_id']}: {item['decision']}")
+    stability = report["model_stability"]
+    if stability["protocol_clean"]:
+        lines.append("模型稳定性: 重试 0 次，失败回合 0 次（协议上干净）")
+    else:
+        lines.append(
+            f"模型稳定性: 重试 {stability['retries']} 次，失败回合 {stability['failed_turns']} 次"
+            "（不可比；需要重跑这个槽位）"
+        )
+        for message in stability["error_messages"]:
+            lines.append(f"  - 失败回合: {message}")
     questions = report["questions"]
     prose = questions.get("prose_questions")
     prose_text = "未标注" if prose is None else str(prose)
@@ -334,10 +375,26 @@ def render(report: dict[str, Any]) -> str:
     for proposal in report["proposals"]:
         counts = proposal["evidence_status_counts"]
         coverage = proposal["required_evidence_coverage"]
+        notes = [
+            f"承诺 {proposal.get('semantic_commitment_count', 0)} 条",
+            f"模型自述 {proposal.get('uncertain_count', 0)} 条",
+        ]
+        if proposal.get("cannot_express"):
+            notes.append("含 cannot_express")
+        versions = " ".join(
+            value for value in (
+                proposal.get("policy_version"),
+                proposal.get("engine_version"),
+                proposal.get("opset_version"),
+            ) if value
+        )
         lines.append(
             f"提案 {proposal['proposal_id']}: {proposal['steps']} 步，"
-            f"{proposal['changed_cells']} 个单元格，风险 {proposal['risk']}"
+            f"{proposal['changed_cells']} 个单元格，风险 {proposal['risk']}，"
+            + "，".join(notes)
         )
+        if versions:
+            lines.append(f"  版本: {versions}")
         lines.append(
             "  证据: "
             f"有 {counts['required_present']}，缺 {counts['required_missing']}，"

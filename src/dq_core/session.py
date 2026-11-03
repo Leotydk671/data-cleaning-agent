@@ -860,7 +860,12 @@ class AgentSession:
                     ok = present
                 results.append({"kind": kind, "ok": ok, "columns": columns})
             else:
-                fail("invalid_assertion", "unsupported verify assertion", assertion=str(assertion)[:100])
+                fail(
+                    "invalid_assertion",
+                    "unsupported verify assertion; supported kinds are "
+                    "row_count_leq, unique, no_nulls, columns_exist",
+                    assertion=str(assertion)[:100],
+                )
         return {
             "version": target_version,
             "ok": all(item["ok"] for item in results),
