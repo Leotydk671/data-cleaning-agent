@@ -16,6 +16,10 @@
 - `architecture/07-repository-and-release-layout.md`：代码仓库/私有数据仓库、`data.lock.json`、四个发布 profile、PyInstaller onedir、CI/PR 拒绝规则。
 - `architecture/08-clarification-requests.md`：结构化澄清请求：`[主动澄清]/[阻塞澄清]/[审批]/[确认]` 四类标签、问题字段、保守回退、`why/risk/note`、JSONL 与 `decisions.md`、防滥用规则。
 - `architecture/09-replay-and-evidence.md`：最小回放的审计事件、参数哈希、停止点、比较口径，以及审批卡上的证据状态与可配置文案；明确“回放不是评测、不是审批”。
+- `architecture/10-semantic-commitments.md`：审批卡上的语义承诺由宿主派生（而不是靠模型自觉），包括承诺的生成规则、显示顺序和锁定测试。
+- `architecture/11-operator-contract-v2.md`：算子契约 v2：显式目标集（行选择器 × 列 × 单元格选择器）、8 类变更、`resolved_params`、`fit_scope`、冻结、补丁文件、三层顺序、导出闸门与质量闸门、算子清单（P1/P2/暂缓）。
+- `architecture/12-data-team-boundary.md`：与数据组的接口边界：谁产出什么、19 个函数的逐条归属、四个实测硬问题（行标识、噪声不可恢复、聚类真值、`?` 的归属），以及可直接发出的请求文本和措辞红线。
+- `architecture/13-plan-and-milestones.md`：P0→P3 的倒排计划、P1a 的 12 条可测验收、陷阱夹具处置表、golden test 的等价定义，以及三周兜底的砍单与结论范围声明。
 - `evaluation/01-oracle-isolation.md`：oracle 隔离 S0–S3、当前机器约束、泄漏面清单、与数据组的最小数据契约和拍板事项。
 - `data-contract/01-dataset-bundle.md`：给数据组的最小打包规范：public/private 目录、`_rid`、`_split`、噪声日志、oracle 对齐和打包检查清单。
 - `data-contract/data-team-kit/README.md`：可直接交给数据组 Agent 执行的共享仓库手册；附 manifest 模板和独立校验器。
