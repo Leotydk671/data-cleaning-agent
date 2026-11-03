@@ -55,6 +55,18 @@ test("validateRequest rejects a fabricated checked call", () => {
   assert.throws(() => validateRequest({ ...base, checked: ["call_9"] }, ctx()), /did not happen in this run/);
 });
 
+test("validateRequest tells the model to cite the exact tool_call_id, not a description", () => {
+  assert.throws(
+    () => validateRequest({ ...base, checked: ["profile customer_name ev_34f8030eb100"] }, ctx()),
+    (error: unknown) => {
+      const bridge = error as { message: string; details: { valid_examples?: string[] } };
+      assert.match(bridge.message, /exact tool_call_id/);
+      assert.deepEqual(bridge.details.valid_examples, ["call_1"]);
+      return true;
+    },
+  );
+});
+
 test("validateRequest rejects checked citing a writing tool", () => {
   assert.throws(() => validateRequest({ ...base, checked: ["call_2"] }, ctx()), /read-only tools/);
 });

@@ -10,6 +10,7 @@
  * invents a field gets a validation error instead of a silent no-op.
  */
 import { Type } from "typebox";
+import { sha256Json } from "./audit-format.ts";
 import type { ToolName } from "./manifest.ts";
 import { BridgeError } from "./python-bridge.ts";
 import type { AskUserRequest, AskUserResult } from "./question.ts";
@@ -292,8 +293,9 @@ export function buildDqTools(backend: DqToolBackend) {
       label: "Verify",
       description:
         "Assert facts about a version without changing anything. At least one assertion is required; " +
-        "supported kinds are `row_count_leq` ({kind,value}), and `unique` / `no_nulls` / `columns_exist` " +
-        "({kind,columns}). Use it to confirm that a committed change actually did what you claimed.",
+        "only these kinds are supported: `row_count_leq` ({kind,value}), and `unique` / `no_nulls` / " +
+        "`columns_exist` ({kind,columns}). Anything else is rejected. Use it to confirm that a committed " +
+        "change actually did what you claimed.",
       promptSnippet: "verify — assert facts about a version.",
       parameters: Type.Object({
         assertions: Type.Array(VerifyAssertion, { minItems: 1, maxItems: 100 }),
@@ -307,7 +309,8 @@ export function buildDqTools(backend: DqToolBackend) {
       description:
         "Ask the human a structured clarification when a real decision cannot be resolved from data. " +
         "This is information only: it is never an approval and it never commits anything. " +
-        "Do not ask for facts you can obtain with inspect/profile/detect; cite those calls in checked. " +
+        "Do not ask for facts you can obtain with inspect/profile/detect; cite those calls in checked " +
+        "as their exact tool_call_id strings (for example toolu_01ab...), never a description. " +
         "Options must describe consequences. A non-blocking question needs a conservative default.",
       promptSnippet: "ask_user — ask the human a structured clarification; never an approval.",
       parameters: Type.Object({
@@ -320,7 +323,17 @@ export function buildDqTools(backend: DqToolBackend) {
         ]),
         question: Type.String({ minLength: 1, maxLength: 2000 }),
         reason: Type.String({ minLength: 1, maxLength: 800 }),
-        checked: Type.Array(Type.String({ maxLength: 120 }), { maxItems: 20 }),
+        checked: Type.Array(
+          Type.String({
+            maxLength: 120,
+            pattern: "^[A-Za-z0-9_.:-]{1,120}$",
+            description: "Exact tool_call_id of a read-only call from this run, not a description.",
+          }),
+          {
+            maxItems: 20,
+            description: "Tool call ids as printed by the host; inspect/profile/detect/verify only.",
+          },
+        ),
         options: Type.Array(
           Type.Object({
             label: Type.String({ minLength: 1, maxLength: 120 }),
@@ -350,6 +363,20 @@ export function buildDqTools(backend: DqToolBackend) {
     },
   ];
 }
+
+/** Hash of what the model actually sees: tool names, descriptions and parameter schemas. */
+export function toolContractSha256(): string {
+  const stub = {
+    callTool: async () => ({}),
+    askUser: async () => ({}),
+  } as unknown as DqToolBackend;
+  return sha256Json(buildDqTools(stub).map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.parameters,
+  })));
+}
+
 /** A backend wired to a real PythonBridge; the user channel is the host's job. */
 export function bridgeBackend(
   bridge: { callTool: (tool: ToolName, args: Record<string, unknown>, options?: ToolCallContext) => Promise<unknown> },

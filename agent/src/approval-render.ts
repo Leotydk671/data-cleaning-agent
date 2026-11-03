@@ -82,6 +82,8 @@ export interface ApprovalView {
   warnings_omitted: number;
   assumptions?: string[];
   assumptions_omitted?: number;
+  semantic_commitments?: string[];
+  semantic_commitments_omitted?: number;
   unexpressible?: { reason: string; detail: string } | null;
   diff_ref: { kind: string; run_id: string };
 }
@@ -240,6 +242,12 @@ export function parseApprovalView(raw: unknown): ApprovalView | null {
   if (stepsOmitted === null) return null;
   const assumptions = body.assumptions === undefined ? [] : stringArray(body.assumptions);
   if (!assumptions) return null;
+  const commitments = body.semantic_commitments === undefined ? [] : stringArray(body.semantic_commitments);
+  if (!commitments) return null;
+  const commitmentsOmitted = body.semantic_commitments_omitted === undefined
+    ? 0
+    : integer(body.semantic_commitments_omitted);
+  if (commitmentsOmitted === null) return null;
   const assumptionsOmitted = body.assumptions_omitted === undefined
     ? 0
     : integer(body.assumptions_omitted);
@@ -289,6 +297,8 @@ export function parseApprovalView(raw: unknown): ApprovalView | null {
     warnings_omitted: warningsOmitted,
     assumptions,
     assumptions_omitted: assumptionsOmitted,
+    semantic_commitments: commitments,
+    semantic_commitments_omitted: commitmentsOmitted,
     unexpressible,
     diff_ref: { kind: diffRef.kind, run_id: diffRef.run_id },
   };
@@ -490,16 +500,18 @@ export function renderApprovalCard(
     ].filter(Boolean).join("  ");
     lines.push(`结构  ${structural}`);
   }
+  const commitments = view.semantic_commitments ?? [];
   const assumptions = view.assumptions ?? [];
+  const assumptionsOmitted = (view.semantic_commitments_omitted ?? 0) + (view.assumptions_omitted ?? 0);
   const unexpressible = view.unexpressible ?? null;
-  if (assumptions.length || unexpressible) {
+  if (commitments.length || assumptions.length || unexpressible) {
     lines.push(rule(width));
     lines.push("假设与限制（批准即确认）");
-    for (const item of assumptions) {
+    for (const item of [...commitments, ...assumptions]) {
       lines.push(...wrap(`- ${item}`, width - 4, "  "));
     }
-    if ((view.assumptions_omitted ?? 0) > 0) {
-      lines.push(`  … 另有 ${view.assumptions_omitted} 条假设未展示`);
+    if (assumptionsOmitted > 0) {
+      lines.push(`  … 另有 ${assumptionsOmitted} 条假设未展示`);
     }
     if (unexpressible) {
       lines.push(...wrap(`做不到：${unexpressible.reason}`, width - 4, "  "));

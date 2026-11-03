@@ -102,6 +102,8 @@ function fixture(): ApprovalView {
     warnings_omitted: 0,
     assumptions: [],
     assumptions_omitted: 0,
+    semantic_commitments: [],
+    semantic_commitments_omitted: 0,
     unexpressible: null,
     diff_ref: { kind: "run_preview", run_id: "run_20261102084551_1039348c" },
   };
@@ -112,6 +114,19 @@ test("approval view parser accepts v1 and rejects unknown schemas", () => {
   assert.equal(parseApprovalView({ ...fixture(), schema_version: 2 }), null);
   assert.equal(parseApprovalView({ ...fixture(), changes: null }), null);
   assert.equal(parseApprovalView({ ...fixture(), preview_hash: 7 }), null);
+  assert.equal(parseApprovalView({ ...fixture(), semantic_commitments: [1] }), null);
+});
+
+test("host-derived commitments render above model assumptions", () => {
+  const view = fixture();
+  view.semantic_commitments = ["email：casefold 把大小写不同的取值视为同一个值"];
+  view.assumptions = ["order_date 未转换为日期类型"];
+  const card = renderApprovalCard(view, 100);
+  const commitmentAt = card.indexOf("casefold");
+  const assumptionAt = card.indexOf("order_date");
+  assert.ok(commitmentAt > 0, card);
+  assert.ok(assumptionAt > commitmentAt, card);
+  assert.match(card, /假设与限制（批准即确认）/);
 });
 
 test("sanitize covers ANSI, OSC, C1, newlines, bidi and zero-width marks", () => {

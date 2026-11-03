@@ -32,11 +32,16 @@ import {
   loadEvidenceLabels,
   type EvidenceLabels,
 } from "./approval-labels.ts";
-import { createDqSession } from "./host.ts";
+import { createDqSession, SYSTEM_PROMPT_SHA256 } from "./host.ts";
 import { checkModelView, modelViewMatchesProposal, type ModelView } from "./model-view.ts";
 import type { ToolName } from "./manifest.ts";
 import { BridgeError, PythonBridge, type Autonomy } from "./python-bridge.ts";
-import { bridgeBackend, type DqToolBackend, type ToolCallContext } from "./tools.ts";
+import {
+  bridgeBackend,
+  toolContractSha256,
+  type DqToolBackend,
+  type ToolCallContext,
+} from "./tools.ts";
 import {
   DEFAULT_LABEL,
   parseInput,
@@ -1090,6 +1095,8 @@ export async function runCli(argv: string[] = process.argv.slice(2), dependencie
       agentDir: options.agentDir,
       head: status.head,
       approval_labels: labelsPath ?? "default",
+      prompt_sha256: SYSTEM_PROMPT_SHA256,
+      tool_contract_sha256: toolContractSha256(),
     });
 
     const { modelRuntime, model } = await resolveModel(options.agentDir, options.model);

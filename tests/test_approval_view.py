@@ -295,6 +295,90 @@ def test_view_surfaces_plan_assumptions_and_unexpressible_limits() -> None:
     }
 
 
+def _plan(steps: list[dict], uncertain=None) -> dict:
+    return {"steps": steps, "uncertain": uncertain, "cannot_express": None}
+
+
+def _plan_step(step_id: str, op: str, params: dict) -> dict:
+    return {
+        "step_id": step_id,
+        "op": op,
+        "params": params,
+        "scope": {"kind": "all"},
+        "evidence_ids": [],
+        "preconditions": [],
+    }
+
+
+def test_host_derives_commitments_even_when_the_model_says_nothing() -> None:
+    steps = [step("s1", 1, [typed_event("s1", 1)], column="email")]
+    proposal = proposal_with_steps(steps)
+    proposal["plan"] = _plan([
+        _plan_step("s1", "normalize_text", {"column": "email", "operations": ["strip", "casefold"]}),
+    ])
+    view = build_approval_view(
+        proposal,
+        run_id="run_test",
+        dataset_id="ds_test",
+        proposal_summary_sha256="e" * 64,
+    )
+    assert view["assumptions"] == []
+    assert view["semantic_commitments"] == ["email：casefold 把大小写不同的取值视为同一个值"]
+
+
+def test_strip_alone_is_not_a_semantic_commitment() -> None:
+    steps = [step("s1", 1, [typed_event("s1", 1)], column="email")]
+    proposal = proposal_with_steps(steps)
+    proposal["plan"] = _plan([
+        _plan_step("s1", "normalize_text", {"column": "email", "operations": ["strip"]}),
+    ])
+    view = build_approval_view(
+        proposal,
+        run_id="run_test",
+        dataset_id="ds_test",
+        proposal_summary_sha256="e" * 64,
+    )
+    assert view["semantic_commitments"] == []
+
+
+def test_category_mapping_commitment_lists_pairs_and_unmapped_policy() -> None:
+    steps = [step("s1", 2, [typed_event("s1", 1)], column="country")]
+    proposal = proposal_with_steps(steps)
+    proposal["plan"] = _plan([
+        _plan_step("s1", "map_categories", {
+            "column": "country",
+            "mapping": {"USA": "US", "United States": "US"},
+            "unmapped": "keep",
+        }),
+    ])
+    view = build_approval_view(
+        proposal,
+        run_id="run_test",
+        dataset_id="ds_test",
+        proposal_summary_sha256="e" * 64,
+    )
+    assert view["semantic_commitments"] == [
+        "country：把 USA→US、United States→US 映射为同一取值；未列出的取值保持不变"
+    ]
+
+
+def test_commitments_are_capped_and_counted() -> None:
+    steps = [step("s1", 6, [typed_event("s1", 1)], column="note")]
+    proposal = proposal_with_steps(steps)
+    proposal["plan"] = _plan([
+        _plan_step(f"s{index}", "normalize_text", {"column": f"col{index}", "operations": ["casefold"]})
+        for index in range(7)
+    ])
+    view = build_approval_view(
+        proposal,
+        run_id="run_test",
+        dataset_id="ds_test",
+        proposal_summary_sha256="e" * 64,
+    )
+    assert len(view["semantic_commitments"]) == 5
+    assert view["semantic_commitments_omitted"] == 2
+
+
 def test_view_limits_and_counts_omitted_assumptions() -> None:
     steps = [step("s1", 1, [typed_event("s1", 1)])]
     proposal = proposal_with_steps(steps)

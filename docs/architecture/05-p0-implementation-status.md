@@ -24,7 +24,7 @@ Python 安全内核、Pi 宿主桥和最薄智能体 CLI 已经可以完成“�
 6. `verify()` 对当前版本或指定版本做结构化断言；
 7. `dq init/status/propose/diff/approve/commit/verify` 走 worker JSON 请求路径；`approve` 只接受 TTY 并要求输入预览哈希前缀；
 8. `agent/src/cli.ts` 把 Pi、5 个领域工具 + `ask_user`、`host_approve_commit`、`host_export_preview_diff`、`host_status` 和 `host_revert` 接成人类对话壳；模型只调用 `propose_plan`，审批后由宿主直接提交；Python 生成 `approval_view`（宿主）和 `model_view`（模型），Node 只负责短卡片渲染和命令状态机；模型只收到白名单精简视图，Node 在提交前按白名单重建并校验，看不到完整审批摘要和逐步 diff；前缀输错最多重试 3 次，批准时仍把完整哈希和 view 摘要哈希交给 Python 校验；`/revert` 只处理人类命令；
-9. 当前测试基线为 Python **116 passed**、Node **77 passed**；`a2-run-04` 日志记录使用 `xteristic/claude-opus-5-5`，已完成一次方案 A 真人审批；该 provider 此前出现过 502，当前可用性以运行日志为准；A2 三次真人运行的结论与已知问题见 [`../worklog/2026-11-03.md`](../worklog/2026-11-03.md)；
+9. 当前测试基线为 Python **119 passed**、Node **78 passed**；`a2-run-04` 日志记录使用 `xteristic/claude-opus-5-5`，已完成一次方案 A 真人审批；该 provider 此前出现过 502，当前可用性以运行日志为准；A2 三次真人运行的结论与已知问题见 [`../worklog/2026-11-03.md`](../worklog/2026-11-03.md)；
 10. `ask_user` 已升级为结构化澄清请求：问题带 `kind/reason/checked/options/default/blocking`，宿主校验并写 `question.*` 事件，`decisions.md` 由日志派生；回答仍不生成审批 token。详见 [`08-clarification-requests.md`](08-clarification-requests.md)。
 11. 已有最小 replay：`agent/src/replay.ts` 从 JSONL 重放工具轨迹，按 `tool_call_id` 配对、核对参数哈希和结果、从 `question.*` 重建 `ask_user` 回答、遇到 `approval.commit`/`host.revert` 停止；报告区分 `verified` 和 `unverified`。详见 [`09-replay-and-evidence.md`](09-replay-and-evidence.md)。
 
@@ -76,7 +76,7 @@ python -m compileall -q src tests
 python -m pytest -q
 ```
 
-最近一次结果：**116 passed**（含 5 条档位语义锁定测试、25 条桥接测试和 13 条审批 view / model view 测试）。Node 侧另有 **77 passed**，由 `agent` 目录的 `npm test` 运行。
+最近一次结果：**119 passed**（含 5 条档位语义锁定测试、25 条桥接测试和 13 条审批 view / model view 测试）。Node 侧另有 **78 passed**，由 `agent` 目录的 `npm test` 运行。
 
 ## 4. 仍然没有封住的风险
 

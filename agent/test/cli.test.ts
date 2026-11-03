@@ -322,6 +322,8 @@ test("approval commits, then the human /revert command restores HEAD", async (t)
   assert.match(log, /"type":"approval_view_shown"/);
   assert.match(log, /"proposalSummarySha256"/);
   assert.match(log, /"type":"host.revert"/);
+  assert.match(log, /"prompt_sha256":"[0-9a-f]{64}"/);
+  assert.match(log, /"tool_contract_sha256":"[0-9a-f]{64}"/);
   assert.doesNotMatch(stdout.text(), /你>/);
   assert.equal((stdout.text().match(/clean the note column/g) ?? []).length, 1);
   const records = log.trim().split("\n").map((line) => JSON.parse(line));

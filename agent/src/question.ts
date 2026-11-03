@@ -110,9 +110,18 @@ export function validateRequest(raw: unknown, ctx: ValidationContext): AskUserRe
     invalid("invalid_checked", "checked must be an array of at most 20 tool call ids");
   }
   const checked: string[] = [];
+  const readOnlyExamples = [...ctx.toolCalls.values()]
+    .filter((fact) => READ_ONLY_TOOLS.has(fact.tool))
+    .slice(-3)
+    .map((fact) => fact.toolCallId);
   for (const item of rawChecked) {
     if (typeof item !== "string" || !/^[A-Za-z0-9_.:-]{1,120}$/.test(item)) {
-      invalid("invalid_checked", "checked entries must be tool call ids");
+      invalid(
+        "invalid_checked",
+        'checked entries must be exact tool_call_id strings from this run, not descriptions' +
+          ' such as "inspect v_..."; copy the id the host printed with that call',
+        { checked: String(item).slice(0, 120), valid_examples: readOnlyExamples },
+      );
     }
     if (!checked.includes(item)) checked.push(item);
   }
@@ -170,7 +179,10 @@ export function validateRequest(raw: unknown, ctx: ValidationContext): AskUserRe
   for (const id of checked) {
     const fact = ctx.toolCalls.get(id);
     if (!fact) {
-      invalid("unknown_checked_call", "checked references a tool call that did not happen in this run", { id });
+      invalid("unknown_checked_call", "checked references a tool call that did not happen in this run", {
+        id,
+        valid_examples: readOnlyExamples,
+      });
     }
     if (!READ_ONLY_TOOLS.has(fact.tool)) {
       invalid("checked_not_read_only", "checked may only cite read-only tools", { id, tool: fact.tool });

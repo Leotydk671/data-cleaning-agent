@@ -5,10 +5,12 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { readFileSync } from "node:fs";
+import { sha256Text } from "./audit-format.ts";
 import { assertToolInventory, TOOL_NAMES } from "./manifest.ts";
 import { buildDqTools, type DqToolBackend } from "./tools.ts";
 
-const SYSTEM_PROMPT = readFileSync(new URL("./system-prompt.md", import.meta.url), "utf8");
+export const SYSTEM_PROMPT = readFileSync(new URL("./system-prompt.md", import.meta.url), "utf8");
+export const SYSTEM_PROMPT_SHA256 = sha256Text(SYSTEM_PROMPT);
 
 export interface DqSessionOptions {
   cwd: string;

@@ -10,6 +10,16 @@ VIEW_SCHEMA_VERSION = 1
 TEXT_LIMIT = 200
 LITERAL_WRITE_OPS = frozenset({"set_cell", "fill_constant"})
 
+# Operations that can make two previously distinct raw values compare equal.
+# `strip` is not here: trimming surrounding whitespace does not assert that
+# two different values mean the same thing.
+_MERGING_TEXT_OPS = {
+    "casefold": "casefold 把大小写不同的取值视为同一个值",
+    "nfkc": "nfkc 把全角或兼容字符统一为等价写法",
+    "collapse_ws": "collapse_ws 把连续空白合并为一个空白",
+}
+_MAX_MAPPING_PAIRS = 3
+
 
 @dataclass(frozen=True)
 class ViewLimits:
@@ -48,6 +58,88 @@ def _text(value: Any, limit: int = TEXT_LIMIT) -> tuple[str | None, bool]:
 def _string(value: Any, limit: int = TEXT_LIMIT) -> str:
     rendered, _ = _text(value, limit)
     return rendered or ""
+
+
+def _commitment_for_step(step: Mapping[str, Any]) -> str | None:
+    """Describe, from op and params alone, what this step asserts about values.
+
+    The text is host-derived on purpose: whether the human sees it must not
+    depend on the model remembering to write `uncertain`.
+    """
+    op = step.get("op")
+    if not isinstance(op, str) or op not in OPS:
+        return None
+    params = step.get("params") if isinstance(step.get("params"), Mapping) else {}
+    column = params.get("column")
+    if not isinstance(column, str) or not column:
+        return None
+    if op == "normalize_text":
+        operations = params.get("operations") if isinstance(params.get("operations"), list) else []
+        notes = [_MERGING_TEXT_OPS[item] for item in operations if item in _MERGING_TEXT_OPS]
+        if not notes:
+            return None
+        return f"{column}：" + "；".join(notes)
+    if not OPS[op].semantic:
+        return None
+    if op == "map_categories":
+        mapping = params.get("mapping") if isinstance(params.get("mapping"), Mapping) else {}
+        pairs = [f"{key}→{value}" for key, value in mapping.items()]
+        shown = pairs[:_MAX_MAPPING_PAIRS]
+        text = f"{column}：把 " + "、".join(shown)
+        if len(pairs) > len(shown):
+            text += f" 等 {len(pairs)} 组取值"
+        text += " 映射为同一取值"
+        unmapped = params.get("unmapped", "keep")
+        if unmapped == "null":
+            text += "；未列出的取值置空"
+        elif unmapped == "error":
+            text += "；未列出的取值将报错"
+        else:
+            text += "；未列出的取值保持不变"
+        return text
+    if op == "parse_datetime":
+        return (
+            f"{column}：按 {_string(params.get('format'), 60)} 解析日期，"
+            f"时区 {_string(params.get('timezone'), 60)}"
+        )
+    if op == "cast_type":
+        text = f"{column}：转换为 {_string(params.get('to'), 40)}"
+        scale = params.get("scale")
+        if isinstance(scale, int) and not isinstance(scale, bool):
+            text += f"，保留 {scale} 位小数"
+        return text
+    if op == "standardize_missing":
+        sentinels = params.get("sentinels") if isinstance(params.get("sentinels"), list) else []
+        shown = "、".join(_string(item, 40) for item in sentinels[:4])
+        text = f"{column}：把 {shown} 视为缺失值"
+        if len(sentinels) > 4:
+            text += " 等"
+        replacement = params.get("replacement")
+        if replacement is None or replacement == "empty":
+            text += "并置空"
+        else:
+            text += f"并替换为 {_string(replacement, 60)}"
+        return text
+    if op == "convert_unit":
+        return (
+            f"{column}：按系数 {_string(params.get('factor', '1'), 40)}、"
+            f"偏移 {_string(params.get('offset', '0'), 40)} 换算"
+        )
+    return None
+
+
+def semantic_commitments(proposal: Mapping[str, Any]) -> list[str]:
+    """Every host-derived commitment in a proposal, in step order."""
+    plan = proposal.get("plan") if isinstance(proposal.get("plan"), Mapping) else {}
+    steps = plan.get("steps") if isinstance(plan.get("steps"), list) else []
+    commitments: list[str] = []
+    for step in steps:
+        if not isinstance(step, Mapping):
+            continue
+        text = _commitment_for_step(step)
+        if text:
+            commitments.append(text)
+    return commitments
 
 
 def _typed(value: Any) -> dict[str, Any]:
@@ -295,6 +387,9 @@ def build_approval_view(
     added_columns, added_omitted = _column_list(summary, "columns_added", limits.columns)
     by_column, by_column_omitted = _affected_columns(proposal, limits)
     assumptions, assumptions_omitted, unexpressible = _plan_notes(proposal, limits)
+    commitments_all = semantic_commitments(proposal)
+    commitments = [_string(item, TEXT_LIMIT) for item in commitments_all[: limits.assumptions]]
+    commitments_omitted = max(0, len(commitments_all) - len(commitments))
 
     return {
         "schema_version": VIEW_SCHEMA_VERSION,
@@ -335,6 +430,8 @@ def build_approval_view(
         "warnings_omitted": warnings_omitted,
         "assumptions": assumptions,
         "assumptions_omitted": assumptions_omitted,
+        "semantic_commitments": commitments,
+        "semantic_commitments_omitted": commitments_omitted,
         "unexpressible": unexpressible,
         "diff_ref": {
             "kind": "run_preview",

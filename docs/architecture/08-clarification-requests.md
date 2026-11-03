@@ -78,7 +78,7 @@
 | `kind` | 枚举 | `scope` / `ambiguity` / `evidence_gap` / `preference` / `conflict` | 决定后续校验强度和展示文案 |
 | `question` | 字符串 | 1–2000 字符 | 人看到的问题本身 |
 | `reason` | 字符串 | 1–800 字符 | **为什么现在必须问**，而不是继续猜 |
-| `checked` | 字符串数组 | 最多 20 个工具调用 id | 证明引用的调用真实、只读、属于本次 run；不证明与问题相关 |
+| `checked` | 字符串数组 | 最多 20 个**原样**的工具调用 id | 证明引用的调用真实、只读、属于本次 run；不证明与问题相关。必须是宿主打印的 `tool_call_id` 本身，写成 `inspect v_...` 这类描述会被拒绝 |
 | `options` | 对象数组 | 2–4 个；label 1–120；effect 1–240；label 唯一；`recommended`/`writes` 可选布尔 | 让人做选择，而不是写作文 |
 | `default` | 枚举或 `null` | 见 3.2 | 选择 `skip` 或空行时的保守动作 |
 | `blocking` | 布尔 | 真 / 假 | 是否必须回答 |

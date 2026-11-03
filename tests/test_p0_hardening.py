@@ -697,3 +697,15 @@ def test_verify_runs_declared_assertions(tmp_path: Path) -> None:
     assert result["ok"] is True
     assert result["content_verified"] is True
     assert len(result["results"]) == 2
+
+
+def test_verify_error_lists_supported_assertion_kinds(tmp_path: Path) -> None:
+    workspace = make_workspace(tmp_path, "k,note\nA,x\n")
+    session = AgentSession(workspace, autonomy="review")
+
+    with pytest.raises(DQError) as captured:
+        session.verify(assertions=[{"kind": "distinct_values", "columns": ["k"]}])
+
+    assert captured.value.code == "invalid_assertion"
+    for kind in ("row_count_leq", "unique", "no_nulls", "columns_exist"):
+        assert kind in captured.value.message
