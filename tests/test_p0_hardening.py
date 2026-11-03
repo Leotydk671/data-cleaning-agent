@@ -663,3 +663,37 @@ def test_literal_writes_require_approval_in_guarded_mode(tmp_path: Path) -> None
     fill_proposal = fill_session.propose_plan(fill_plan)
     assert fill_proposal["needs_approval"] is True
     assert any(flag["code"] == "literal_write_requires_approval" for flag in fill_proposal["flags"])
+
+
+def test_verify_rejects_empty_assertions(tmp_path: Path) -> None:
+    workspace = make_workspace(tmp_path, "k,note\nA,x\n")
+    session = AgentSession(workspace, autonomy="review")
+
+    assert_code("invalid_assertion", lambda: session.verify(assertions=[]))
+    assert_code("invalid_assertion", lambda: session.verify())
+    assert_code(
+        "invalid_assertion",
+        lambda: handle_request(
+            {
+                "protocol_version": "dq.worker.v1",
+                "request_id": "r1",
+                "tool": "verify",
+                "args": {"assertions": []},
+            },
+            session,
+        ),
+    )
+
+
+def test_verify_runs_declared_assertions(tmp_path: Path) -> None:
+    workspace = make_workspace(tmp_path, "k,note\nA,x\nB,\n")
+    session = AgentSession(workspace, autonomy="review")
+
+    result = session.verify(assertions=[
+        {"kind": "row_count_leq", "value": 2},
+        {"kind": "no_nulls", "columns": ["k"]},
+    ])
+
+    assert result["ok"] is True
+    assert result["content_verified"] is True
+    assert len(result["results"]) == 2

@@ -11,7 +11,7 @@
  * most three times; `n`, blank input, EOF, or any non-TTY path mean "not approved".
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -27,6 +27,11 @@ import {
   renderStepDetails,
   type ApprovalState,
 } from "./approval-render.ts";
+import {
+  DEFAULT_EVIDENCE_LABELS,
+  loadEvidenceLabels,
+  type EvidenceLabels,
+} from "./approval-labels.ts";
 import { createDqSession } from "./host.ts";
 import { checkModelView, modelViewMatchesProposal, type ModelView } from "./model-view.ts";
 import type { ToolName } from "./manifest.ts";
@@ -49,6 +54,7 @@ import {
   type QuestionDefault,
   type ToolCallFact,
 } from "./question.ts";
+import { clipAudit, displayJson, isClippedAudit, sha256Json } from "./audit-format.ts";
 
 const HELP = `dq 数据质量智能体（最薄 CLI）
 
@@ -60,6 +66,7 @@ const HELP = `dq 数据质量智能体（最薄 CLI）
   --mode <mode>        review（逐提案审批档，默认）或 guarded（风险分级档）
   --model <id>         模型引用，例如 anthropic/claude-...；必须配置在 agentDir
   --agent-dir <path>   模型与凭据配置目录（默认 agent/.pi-agent）
+  --labels <path>      审批卡证据文案配置（默认读 <agent-dir>/approval-labels.json，可缺省）
   --python <path>      dq_core 使用的 Python（默认项目内 .conda）
   --once               只处理首个任务，然后退出
   --max-questions <n>  每次 run 最多问几个非阻塞问题（默认 8，1..50）
@@ -111,6 +118,7 @@ interface CliOptions {
   mode: Autonomy;
   model?: string;
   agentDir: string;
+  labels?: string;
   pythonPath: string;
   once: boolean;
   maxQuestions: number;
@@ -233,6 +241,10 @@ export function parseCliArgs(argv: string[], env: NodeJS.ProcessEnv = process.en
       [options.agentDir, index] = optionValue(argv, index, argument);
     } else if (argument.startsWith("--agent-dir=")) {
       options.agentDir = argument.slice("--agent-dir=".length);
+    } else if (argument === "--labels") {
+      [options.labels, index] = optionValue(argv, index, argument);
+    } else if (argument.startsWith("--labels=")) {
+      options.labels = argument.slice("--labels=".length);
     } else if (argument === "--python") {
       [options.pythonPath, index] = optionValue(argv, index, argument);
     } else if (argument.startsWith("--python=")) {
@@ -368,19 +380,6 @@ function openedWithHint(path: string): string {
   return `xdg-open ${posixLiteral(path)}`;
 }
 
-function displayJson(value: unknown): string {
-  try {
-    return escapeUnsafeText(JSON.stringify(value, null, 2) ?? String(value));
-  } catch {
-    return escapeUnsafeText(String(value));
-  }
-}
-
-function clipAudit(value: unknown, limit = 40_000): string {
-  const text = displayJson(value);
-  return text.length <= limit ? text : text.slice(0, limit) + "\n... [ clipped ]";
-}
-
 class AuditLog {
   readonly path: string;
   readonly runId: string;
@@ -418,10 +417,6 @@ class AuditLog {
 }
 
 const QUESTION_BUDGET = 8;
-
-function sha256Json(value: unknown): string {
-  return createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex");
-}
 
 function isEmptyResult(value: unknown): boolean {
   if (value === null || value === undefined) return true;
@@ -483,13 +478,22 @@ class HostPolicyBackend implements DqToolBackend {
   #questionSeq = 0;
   #activeQuestionId: string | null = null;
   #maxQuestions: number;
+  #labels: EvidenceLabels;
 
-  constructor(inner: DqToolBackend, bridge: PythonBridge, io: CliIO, audit: AuditLog, maxQuestions = QUESTION_BUDGET) {
+  constructor(
+    inner: DqToolBackend,
+    bridge: PythonBridge,
+    io: CliIO,
+    audit: AuditLog,
+    maxQuestions = QUESTION_BUDGET,
+    labels: EvidenceLabels = DEFAULT_EVIDENCE_LABELS,
+  ) {
     this.#inner = inner;
     this.#bridge = bridge;
     this.#io = io;
     this.#audit = audit;
     this.#maxQuestions = maxQuestions;
+    this.#labels = labels;
   }
 
   async callTool(tool: ToolName, args: Record<string, unknown>, options: ToolCallContext = {}): Promise<unknown> {
@@ -519,7 +523,14 @@ class HostPolicyBackend implements DqToolBackend {
       });
       return result;
     } catch (error) {
-      this.#audit.write("tool.result", { tool_call_id: toolCallId, tool, ok: false });
+      this.#audit.write("tool.result", {
+        tool_call_id: toolCallId,
+        tool,
+        ok: false,
+        error_code: error instanceof BridgeError
+          ? error.code
+          : error instanceof Error ? "non_bridge_error" : "unknown_error",
+      });
       throw error;
     }
   }
@@ -802,10 +813,11 @@ class HostPolicyBackend implements DqToolBackend {
     }
     this.#audit.write("approval_view_shown", {
       proposalId: proposal.proposalId,
+      previewHash: proposal.previewHash,
       proposalSummarySha256: view.proposal_summary_sha256,
       schemaVersion: view.schema_version,
     });
-    this.#io.stdout.write("\n" + renderApprovalCard(view, columns));
+    this.#io.stdout.write("\n" + renderApprovalCard(view, columns, this.#labels));
     if (!this.#io.isTTY) {
       this.#audit.write("approval_unavailable_non_tty", { proposalId: proposal.proposalId });
       return this.#finishReview(proposal, "rejected", "non_tty");
@@ -882,7 +894,7 @@ class HostPolicyBackend implements DqToolBackend {
           section: "step",
           step: action.index + 1,
         });
-        this.#io.stdout.write("\n" + renderStepDetails(view, action.index));
+        this.#io.stdout.write("\n" + renderStepDetails(view, action.index, this.#labels));
       }
     }
   }
@@ -954,15 +966,25 @@ function attachEventRenderer(session: Awaited<ReturnType<typeof createDqSession>
     }
     if (event.type === "tool_execution_start") {
       const name = String(event.toolName ?? "unknown");
+      const toolCallId = typeof event.toolCallId === "string" ? event.toolCallId : null;
+      const args = clipAudit(event.args);
       io.stdout.write(`\n[tool] ${escapeUnsafeText(name)}\n`);
-      audit.write("tool.start", { tool: name, args: clipAudit(event.args) });
+      audit.write("tool.start", {
+        tool: name,
+        tool_call_id: toolCallId,
+        args,
+        args_sha256: sha256Json(event.args),
+        args_truncated: isClippedAudit(args),
+      });
       return;
     }
     if (event.type === "tool_execution_end") {
       const name = String(event.toolName ?? "unknown");
+      const toolCallId = typeof event.toolCallId === "string" ? event.toolCallId : null;
       io.stdout.write(`[tool ${escapeUnsafeText(name)}: ${event.isError ? "error" : "ok"}]\n`);
       audit.write("tool.end", {
         tool: name,
+        tool_call_id: toolCallId,
         isError: Boolean(event.isError),
         result: clipAudit(event.result),
       });
@@ -1048,22 +1070,32 @@ export async function runCli(argv: string[] = process.argv.slice(2), dependencie
     }
     if (!options.model) throw new CliUsageError("缺少 --model provider/model");
 
+    const defaultLabelsPath = join(options.agentDir, "approval-labels.json");
+    const labelsPath = options.labels
+      ? resolve(options.labels)
+      : (existsSync(defaultLabelsPath) ? defaultLabelsPath : undefined);
+    const labels = labelsPath ? loadEvidenceLabels(labelsPath) : DEFAULT_EVIDENCE_LABELS;
+
     const bridge = new PythonBridge({
       pythonPath: options.pythonPath,
       workspace: options.workspace,
       mode: options.mode,
     });
     audit = new AuditLog(options.workspace, bridge.runId);
+    const status = await bridge.workspaceStatus();
     audit.write("session.start", {
       workspace: options.workspace,
       mode: options.mode,
       model: options.model,
       agentDir: options.agentDir,
+      head: status.head,
+      approval_labels: labelsPath ?? "default",
     });
 
-    const status = await bridge.workspaceStatus();
     const { modelRuntime, model } = await resolveModel(options.agentDir, options.model);
-    const backend = new HostPolicyBackend(bridgeBackend(bridge, undefined), bridge, io, audit, options.maxQuestions);
+    const backend = new HostPolicyBackend(
+      bridgeBackend(bridge, undefined), bridge, io, audit, options.maxQuestions, labels,
+    );
     policyBackend = backend;
     session = await createDqSession({
       cwd: options.workspace,

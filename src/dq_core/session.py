@@ -827,6 +827,11 @@ class AgentSession:
         assertions = assertions or []
         if not isinstance(assertions, list) or len(assertions) > 100:
             fail("invalid_assertion", "assertions must be a list of at most 100 items")
+        if not assertions:
+            fail(
+                "invalid_assertion",
+                "verify requires at least one assertion; an empty call checks no data",
+            )
         target_version = version or self.workspace.current_head()
         state = self._state(target_version)
         frame = state.frame
@@ -856,4 +861,10 @@ class AgentSession:
                 results.append({"kind": kind, "ok": ok, "columns": columns})
             else:
                 fail("invalid_assertion", "unsupported verify assertion", assertion=str(assertion)[:100])
-        return {"version": target_version, "ok": all(item["ok"] for item in results), "results": results, "oracle_visible": False}
+        return {
+            "version": target_version,
+            "ok": all(item["ok"] for item in results),
+            "results": results,
+            "content_verified": True,
+            "oracle_visible": False,
+        }

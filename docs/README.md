@@ -15,10 +15,12 @@
 - `architecture/06-node-and-runtime-layout.md`：Node 放项目内/用户级/系统级的差别、npm 缓存重定向、Agent 可见范围、未来桌面端打包影响。
 - `architecture/07-repository-and-release-layout.md`：代码仓库/私有数据仓库、`data.lock.json`、四个发布 profile、PyInstaller onedir、CI/PR 拒绝规则。
 - `architecture/08-clarification-requests.md`：结构化澄清请求：`[主动澄清]/[阻塞澄清]/[审批]/[确认]` 四类标签、问题字段、保守回退、`why/risk/note`、JSONL 与 `decisions.md`、防滥用规则。
+- `architecture/09-replay-and-evidence.md`：最小回放的审计事件、参数哈希、停止点、比较口径，以及审批卡上的证据状态与可配置文案；明确“回放不是评测、不是审批”。
 - `evaluation/01-oracle-isolation.md`：oracle 隔离 S0–S3、当前机器约束、泄漏面清单、与数据组的最小数据契约和拍板事项。
 - `data-contract/01-dataset-bundle.md`：给数据组的最小打包规范：public/private 目录、`_rid`、`_split`、噪声日志、oracle 对齐和打包检查清单。
 - `data-contract/data-team-kit/README.md`：可直接交给数据组 Agent 执行的共享仓库手册；附 manifest 模板和独立校验器。
 - `operations/cli.md`：Python 管理 CLI 与 Pi 智能体 CLI、审批流程、回滚、事件日志、威胁模型和常见错误。
+- `operations/replay.md`：回放的准备、命令、输出和错误码；含 A2 三次运行的建议流程。
 - `../agent/protocol/approval-view-v1.md`：审批卡片的 `approval_view` 数据契约、摘要区别、逐步采样口径、状态机与受控 diff 导出。
 - `operations/model-config.md`：88API / xteristic 与 Pi 的模型/provider 配置、密钥放在哪里、如何验证配置解析，以及“配置解析、真实调用、方案 A 验收”三者的边界。
 - `operations/team-workflow.md`：四人代码协作、branch protection 的大白话、oracle 归属和最小数据交接流程。

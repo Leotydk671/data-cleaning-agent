@@ -1,0 +1,41 @@
+order_id,customer_name,email,signup_date,country,amount,status
+A001,  Alice Chen  ,Alice@Example.COM ,2026-01-05,US,"1,200.50",active
+A002,Bob Li,bob@example.com,2026-01-06,USA,980, Active 
+A003,  Carla Gomez,carla@example.com ,2026-01-07,United States, 750 ,ACTIVE
+A004,Dan Wu,dan@example.com,2026-01-08,US,1200,active
+A005,Eve Park,eve@example.com,2026-01-09,USA,-,Active
+A006,  Frank  Zhou ,frank@example.com,2026/01/10,us,"1,050.00",active
+A007,Grace Kim,GRACE@EXAMPLE.COM,2026-01-11,U.S.,890.25,ACTIVE
+A008,Henry  Adams,henry@example.com ,2026-01-12,United States,"1,310",active 
+A009,Ivy Chen,N/A,2026-01-13,US,640,
+A010,Jack Ma,jack@example.com,2026/01/14,USA," 1,980.00 ",active
+A011,  Karen Liu,-,2026-01-15,United States,720.50, Active
+A012,Leo Zhang,leo@example.com,2026-01-16,us,"1,100",ACTIVE
+A013,Mia  Wang,Mia@Example.com,2026-01-17,US,950.75,active
+A014,Noah Lee,noah@example.com ,2026/01/18,USA,"1,450.00",
+A015,Olivia  Brown,olivia@example.com,2026-01-19,U.S.,300,Active
+A016,Paul  Green,paul@example.com,2026-01-20,United States,"2,000.00",active
+A016,Paul  Green,paul@example.com,2026-01-20,United States,"2,000.00",active
+A018,Quinn Hall,quinn@example.com,2026-01-22,US,-25,ACTIVE
+A019,Rita  Patel,rita@example.com ,2026/01/23,USA,"1,275.50",active
+A020,Sam  Turner,sam@example.com,2026-02-30,US,860, Active 
+A021,Tina  Xu,tina@example.com,2026-01-25,us,"1,020",ACTIVE
+A022,Uma  Singh,uma@example.com ,2026-01-26,United States,"1,180.00",active
+A023,Victor  Han,victor@example.com,2026/01/27,U.S.,990.99,
+A024,Wendy  Zhao,wendy@example.com,2026-01-28,US," 1,600 ",Active
+A025,Xavier  Qin,xavier@example.com ,2026-01-29,USA,740,ACTIVE
+A026,Yara  Ali,yara@example.com,2026/01/30,United States,"1,350.00",active
+A027,Zack  Moore,zack@example.com,2026-01-31,us,"1,470", Active
+A028,  Amy  Clark,amy@example.com ,2026-02-01,US,680.25,active
+A029,Ben  Carter,ben@example.com,2026/02/02,USA,"1,890.00",ACTIVE
+A030,Cara  Diaz,cara@example.com,2026-02-03,U.S.,"1,010",
+A031,Drew  Evans,drew@example.com ,2026-02-04,United States, 920.50 ,Active
+A032,Ella  Foster,ella@example.com,2026-02-05,US,"1,240",active
+A033,Finn  Gupta,finn@example.com ,2026/02/06,USA,"1,330.00",ACTIVE
+A034,Gina  Hayes,gina@example.com,2026-02-07,us,850, Active 
+A035,Hugo  Ibarra,hugo@example.com ,2026-02-08,United States,"1,560.75",active
+A036,Iris  Jain,iris@example.com,2026/02/09,U.S.,"1,700",ACTIVE
+A037,Jon  Khan,jon@example.com ,2026-02-10,US,640.00,
+A038,Kara  Lopez,kara@example.com,2026-02-11,USA,"1,400",Active
+A039,Liam  Musa,liam@example.com ,2026/02/12,United States,"1,120.50",active
+A040,Maya  Nair,maya@example.com,2026-02-13,us,980,ACTIVE

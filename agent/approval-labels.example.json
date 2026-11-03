@@ -1,0 +1,22 @@
+{
+  "required_present": {
+    "marker": "已附",
+    "description": "已附证据（未核实真伪）；要求 {kinds}；引用 {ids}"
+  },
+  "required_missing": {
+    "marker": "缺失!",
+    "description": "要求证据但缺失（{kinds}）；正常流程应拒绝提交"
+  },
+  "not_required": {
+    "marker": "无需",
+    "description": "确定性变换，不要求外部证据"
+  },
+  "no_independent_evidence": {
+    "marker": "人工",
+    "description": "人工指定值，无独立证据；必须由人判断"
+  },
+  "unknown": {
+    "marker": "?",
+    "description": "未标注（旧版卡片）；原始 evidence_ids：{ids}"
+  }
+}

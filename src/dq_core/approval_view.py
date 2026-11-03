@@ -3,9 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from .contracts import OPS
+
 
 VIEW_SCHEMA_VERSION = 1
 TEXT_LIMIT = 200
+LITERAL_WRITE_OPS = frozenset({"set_cell", "fill_constant"})
 
 
 @dataclass(frozen=True)
@@ -16,6 +19,7 @@ class ViewLimits:
     changes: int = 7
     columns: int = 50
     by_column: int = 20
+    assumptions: int = 5
 
 
 _FLAG_MESSAGES = {
@@ -98,6 +102,29 @@ def _step_summary(step: Mapping[str, Any]) -> str:
     return op
 
 
+def _evidence_status(step: Mapping[str, Any]) -> tuple[str, list[str]]:
+    """Classify a step without changing the fail-closed evidence checks.
+
+    The card is an explanation layer. `run_plan` and `_evidence` remain the
+    authority that rejects missing or forged evidence. These labels only make
+    the existing contract visible to the human reviewer.
+    """
+    op = str(step.get("op", ""))
+    spec = OPS.get(op)
+    required = list(spec.evidence_kinds) if spec else []
+    present = step.get("evidence_ids") if isinstance(step.get("evidence_ids"), list) else []
+    if required:
+        return ("required_present" if present else "required_missing"), required
+    if op in LITERAL_WRITE_OPS:
+        return "no_independent_evidence", []
+    return "not_required", []
+
+
+def evidence_status(step: Mapping[str, Any]) -> tuple[str, list[str]]:
+    """Public wrapper used by reports and tests; the gate itself stays in run_plan."""
+    return _evidence_status(step)
+
+
 def _step_rows(proposal: Mapping[str, Any], limits: ViewLimits) -> tuple[list[dict[str, Any]], int]:
     entries: list[dict[str, Any]] = []
     source = proposal.get("step_summary")
@@ -109,6 +136,7 @@ def _step_rows(proposal: Mapping[str, Any], limits: ViewLimits) -> tuple[list[di
         diff = step.get("diff") if isinstance(step.get("diff"), Mapping) else {}
         params = step.get("params") if isinstance(step.get("params"), Mapping) else {}
         evidence = step.get("evidence_ids") if isinstance(step.get("evidence_ids"), list) else []
+        evidence_status, evidence_kinds = _evidence_status(step)
         entries.append({
             "step_id": _string(step.get("step_id"), 120),
             "column": _text(params.get("column"), 120)[0],
@@ -116,6 +144,8 @@ def _step_rows(proposal: Mapping[str, Any], limits: ViewLimits) -> tuple[list[di
             "summary": _text(_step_summary(step), 160)[0],
             "changed_cells": int(diff.get("changed_cells", 0) or 0),
             "evidence_ids": [_string(item, 120) for item in evidence[:20]],
+            "evidence_status": evidence_status,
+            "evidence_kinds": evidence_kinds,
         })
     return entries, max(0, len(source) - len(entries))
 
@@ -213,6 +243,37 @@ def _column_list(summary: Mapping[str, Any], key: str, limit: int) -> tuple[list
     return rendered, max(0, len(value) - len(rendered))
 
 
+def _plan_notes(proposal: Mapping[str, Any], limits: ViewLimits) -> tuple[list[str], int, dict[str, str] | None]:
+    """Surface the model's stated assumptions and unexpressible needs.
+
+    These strings are not new checks: validate_plan already accepted them and
+    `_needs_approval()` already treats any non-empty `uncertain` as requiring a
+    human decision. The gap this closes is that the human could not see *what*
+    they were approving.
+    """
+    plan = proposal.get("plan") if isinstance(proposal.get("plan"), Mapping) else {}
+    raw = plan.get("uncertain")
+    assumptions: list[str] = []
+    if isinstance(raw, list):
+        for item in raw[: limits.assumptions]:
+            text, truncated = _text(item, 500)
+            if text:
+                assumptions.append(text + ("…" if truncated else ""))
+    omitted = max(0, len(raw) - len(assumptions)) if isinstance(raw, list) else 0
+
+    unexpressible = None
+    cannot = plan.get("cannot_express")
+    if isinstance(cannot, Mapping):
+        reason, reason_truncated = _text(cannot.get("reason"), 300)
+        detail, detail_truncated = _text(cannot.get("detail"), 1000)
+        if reason:
+            unexpressible = {
+                "reason": reason + ("…" if reason_truncated else ""),
+                "detail": (detail or "") + ("…" if detail_truncated else ""),
+            }
+    return assumptions, omitted, unexpressible
+
+
 def build_approval_view(
     proposal: Mapping[str, Any],
     *,
@@ -233,6 +294,7 @@ def build_approval_view(
     removed_columns, removed_omitted = _column_list(summary, "columns_removed", limits.columns)
     added_columns, added_omitted = _column_list(summary, "columns_added", limits.columns)
     by_column, by_column_omitted = _affected_columns(proposal, limits)
+    assumptions, assumptions_omitted, unexpressible = _plan_notes(proposal, limits)
 
     return {
         "schema_version": VIEW_SCHEMA_VERSION,
@@ -271,6 +333,9 @@ def build_approval_view(
         "changes": changes,
         "warnings": warnings,
         "warnings_omitted": warnings_omitted,
+        "assumptions": assumptions,
+        "assumptions_omitted": assumptions_omitted,
+        "unexpressible": unexpressible,
         "diff_ref": {
             "kind": "run_preview",
             "run_id": _string(run_id, 120),
