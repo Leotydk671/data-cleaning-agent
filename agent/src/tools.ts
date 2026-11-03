@@ -12,11 +12,18 @@
 import { Type } from "typebox";
 import type { ToolName } from "./manifest.ts";
 import { BridgeError } from "./python-bridge.ts";
+import type { AskUserRequest, AskUserResult } from "./question.ts";
+
+export interface ToolCallContext {
+  signal?: AbortSignal;
+  /** Pi's id for this tool call; the host records it so checked can be audited. */
+  toolCallId?: string;
+}
 
 /** The host side of every domain tool. */
 export interface DqToolBackend {
-  callTool(tool: ToolName, args: Record<string, unknown>, options?: { signal?: AbortSignal }): Promise<unknown>;
-  askUser(question: string, options: string[] | undefined, signal?: AbortSignal): Promise<string>;
+  callTool(tool: ToolName, args: Record<string, unknown>, options?: ToolCallContext): Promise<unknown>;
+  askUser(request: AskUserRequest, options?: ToolCallContext): Promise<AskUserResult>;
 }
 
 export const PLAN_OPS = [
@@ -188,9 +195,9 @@ function stripUndefined(value: Record<string, unknown>): Record<string, unknown>
 }
 
 function forward(backend: DqToolBackend, tool: ToolName) {
-  return async (_toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal) => {
+  return async (toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal) => {
     try {
-      return ok(await backend.callTool(tool, stripUndefined(params ?? {}), { signal }));
+      return ok(await backend.callTool(tool, stripUndefined(params ?? {}), { signal, toolCallId }));
     } catch (error) {
       return failed(error);
     }
@@ -277,17 +284,44 @@ export function buildDqTools(backend: DqToolBackend) {
       name: "ask_user",
       label: "Ask user",
       description:
-        "Ask the human for intent, scope, or a decision when the request is ambiguous. " +
-        "The answer is information only: it is never an approval and it never commits anything.",
-      promptSnippet: "ask_user — ask the human for intent, scope, or a decision.",
+        "Ask the human a structured clarification when a real decision cannot be resolved from data. " +
+        "This is information only: it is never an approval and it never commits anything. " +
+        "Do not ask for facts you can obtain with inspect/profile/detect; cite those calls in checked. " +
+        "Options must describe consequences. A non-blocking question needs a conservative default.",
+      promptSnippet: "ask_user — ask the human a structured clarification; never an approval.",
       parameters: Type.Object({
+        kind: Type.Union([
+          Type.Literal("scope"),
+          Type.Literal("ambiguity"),
+          Type.Literal("evidence_gap"),
+          Type.Literal("preference"),
+          Type.Literal("conflict"),
+        ]),
         question: Type.String({ minLength: 1, maxLength: 2000 }),
-        options: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), { minItems: 1, maxItems: 10 })),
+        reason: Type.String({ minLength: 1, maxLength: 800 }),
+        checked: Type.Array(Type.String({ maxLength: 120 }), { maxItems: 20 }),
+        options: Type.Array(
+          Type.Object({
+            label: Type.String({ minLength: 1, maxLength: 120 }),
+            effect: Type.String({ minLength: 1, maxLength: 240 }),
+            recommended: Type.Optional(Type.Boolean()),
+            writes: Type.Optional(Type.Boolean()),
+          }, { additionalProperties: false }),
+          { minItems: 2, maxItems: 4 },
+        ),
+        default: Type.Optional(Type.Union([
+          Type.Literal("keep_as_is"),
+          Type.Literal("skip_column"),
+          Type.Literal("defer_decision"),
+          Type.Literal("abort_run"),
+          Type.Null(),
+        ])),
+        blocking: Type.Boolean(),
       }, { additionalProperties: false }),
-      async execute(_toolCallId: string, params: { question: string; options?: string[] }, signal?: AbortSignal) {
+      async execute(toolCallId: string, params: AskUserRequest, signal?: AbortSignal) {
         try {
-          const answer = await backend.askUser(params.question, params.options, signal);
-          return ok({ answer, approval: false });
+          const result = await backend.askUser(params, { signal, toolCallId });
+          return ok(result);
         } catch (error) {
           return failed(error);
         }
@@ -297,16 +331,16 @@ export function buildDqTools(backend: DqToolBackend) {
 }
 /** A backend wired to a real PythonBridge; the user channel is the host's job. */
 export function bridgeBackend(
-  bridge: { callTool: (tool: ToolName, args: Record<string, unknown>, options?: { signal?: AbortSignal }) => Promise<unknown> },
-  askUser?: (question: string, options: string[] | undefined, signal?: AbortSignal) => Promise<string>,
+  bridge: { callTool: (tool: ToolName, args: Record<string, unknown>, options?: ToolCallContext) => Promise<unknown> },
+  askUser?: (request: AskUserRequest, options?: ToolCallContext) => Promise<AskUserResult>,
 ): DqToolBackend {
   return {
     callTool: (tool, args, options) => bridge.callTool(tool, args, options),
-    askUser: async (question, options, signal) => {
+    askUser: async (request, options) => {
       if (!askUser) {
         throw new BridgeError("ask_user_unavailable", "no user channel is attached to this host");
       }
-      return await askUser(question, options, signal);
+      return await askUser(request, options);
     },
   };
 }

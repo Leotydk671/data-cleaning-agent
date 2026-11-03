@@ -11,9 +11,10 @@
 - `architecture/02-four-decisions-adversarial-review.md`：对四项已拍板决定的对抗分析：失败剧本、早期信号、缓解办法、跨决定矛盾和术语表。由 Opus 起草，Codex 按表格清洗场景整理。
 - `architecture/03-must-not-happen.md`：Agent 侧 fail-closed 安全不变量、临时数据视图、Plan v0 最小字段和首个 sprint 验收测试。
 - `architecture/04-agent-side-p0-gates.md`：Agent 侧 P0 封口：工具清单、预览后审批、服务端风险与证据、累计影响、内容注入、路径与版本边界。
-- `architecture/05-p0-implementation-status.md`：P0 安全内核、Pi 桥与最薄 CLI 的实现对照、Python 106 / Node 42 项测试证据、已封口出口、残余风险和对外表述边界。读实现前先读这一页。
+- `architecture/05-p0-implementation-status.md`：P0 安全内核、Pi 桥与最薄 CLI 的实现对照、Python 106 / Node 59 项测试证据、已封口出口、残余风险和对外表述边界。读实现前先读这一页。
 - `architecture/06-node-and-runtime-layout.md`：Node 放项目内/用户级/系统级的差别、npm 缓存重定向、Agent 可见范围、未来桌面端打包影响。
 - `architecture/07-repository-and-release-layout.md`：代码仓库/私有数据仓库、`data.lock.json`、四个发布 profile、PyInstaller onedir、CI/PR 拒绝规则。
+- `architecture/08-clarification-requests.md`：结构化澄清请求：`[主动澄清]/[阻塞澄清]/[审批]/[确认]` 四类标签、问题字段、保守回退、`why/risk/note`、JSONL 与 `decisions.md`、防滥用规则。
 - `evaluation/01-oracle-isolation.md`：oracle 隔离 S0–S3、当前机器约束、泄漏面清单、与数据组的最小数据契约和拍板事项。
 - `data-contract/01-dataset-bundle.md`：给数据组的最小打包规范：public/private 目录、`_rid`、`_split`、噪声日志、oracle 对齐和打包检查清单。
 - `data-contract/data-team-kit/README.md`：可直接交给数据组 Agent 执行的共享仓库手册；附 manifest 模板和独立校验器。

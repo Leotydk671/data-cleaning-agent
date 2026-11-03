@@ -1,6 +1,6 @@
 # P0 安全内核实现状态
 
-> 状态：已实现部分的验收记录，2026-11-02。
+> 状态：已实现部分的验收记录，2026-11-03。
 >
 > 范围：覆盖 Python 安全内核、Pi 宿主桥和最薄智能体 CLI。四人协作契约、数据组合并、分类/聚类任务和真实 LLM 效果评测仍未完成。
 >
@@ -24,7 +24,8 @@ Python 安全内核、Pi 宿主桥和最薄智能体 CLI 已经可以完成“�
 6. `verify()` 对当前版本或指定版本做结构化断言；
 7. `dq init/status/propose/diff/approve/commit/verify` 走 worker JSON 请求路径；`approve` 只接受 TTY 并要求输入预览哈希前缀；
 8. `agent/src/cli.ts` 把 Pi、5 个领域工具 + `ask_user`、`host_approve_commit`、`host_export_preview_diff`、`host_status` 和 `host_revert` 接成人类对话壳；模型只调用 `propose_plan`，审批后由宿主直接提交；Python 生成 `approval_view`（宿主）和 `model_view`（模型），Node 只负责短卡片渲染和命令状态机；模型只收到白名单精简视图，Node 在提交前按白名单重建并校验，看不到完整审批摘要和逐步 diff；前缀输错最多重试 3 次，批准时仍把完整哈希和 view 摘要哈希交给 Python 校验；`/revert` 只处理人类命令；
-9. 当前测试基线为 Python **106 passed**、Node **42 passed**；`88API/claude-opus-5-5` 已在 `a2-run-04` 完成一次方案 A 真人审批；`xteristic` 当前因上游 502 不可用。
+9. 当前测试基线为 Python **106 passed**、Node **59 passed**；`88API/claude-opus-5-5` 已在 `a2-run-04` 完成一次方案 A 真人审批；`xteristic` 当前因上游 502 不可用；
+10. `ask_user` 已升级为结构化澄清请求：问题带 `kind/reason/checked/options/default/blocking`，宿主校验并写 `question.*` 事件，`decisions.md` 由日志派生；回答仍不生成审批 token。详见 [`08-clarification-requests.md`](08-clarification-requests.md)。
 
 模型能看到的领域工具是：
 
@@ -36,7 +37,7 @@ Python 安全内核、Pi 宿主桥和最薄智能体 CLI 已经可以完成“�
 | `propose_plan` | 校验计划、在影子目录预览，并按宿主策略请求提交 | 否；只写 run 内预览文件；提交由宿主执行 |
 | `verify` | 对版本做断言 | 否 |
 
-另有宿主语义澄清工具 `ask_user`。`contracts.assert_model_tool_inventory()` 和 Pi 侧的 `assertToolInventory()` 都要求工具集合精确等于 5 个领域工具 + `ask_user`，共 6 个；`commit_plan` 不在其中。CLI 的 `ask_user` 回答只是字符串，永远不会生成审批 token。提交、`revert`、审批和 `publish` 不是模型工具。
+另有宿主语义澄清工具 `ask_user`。`contracts.assert_model_tool_inventory()` 和 Pi 侧的 `assertToolInventory()` 都要求工具集合精确等于 5 个领域工具 + `ask_user`，共 6 个；`commit_plan` 不在其中。CLI 的 `ask_user` 回答是结构化结果（含 `source` 与 `approval: false`），永远不会生成审批 token；自由文本必须再输入 `confirm` 才记录。提交、`revert`、审批和 `publish` 不是模型工具。
 
 ## 2. 已经封住的出口
 
@@ -74,7 +75,7 @@ python -m compileall -q src tests
 python -m pytest -q
 ```
 
-最近一次结果：**106 passed**（含 5 条档位语义锁定测试、25 条桥接测试和 10 条审批 view / model view 测试）。Node 侧另有 **42 passed**，由 `agent` 目录的 `npm test` 运行。
+最近一次结果：**106 passed**（含 5 条档位语义锁定测试、25 条桥接测试和 10 条审批 view / model view 测试）。Node 侧另有 **59 passed**，由 `agent` 目录的 `npm test` 运行。
 
 ## 4. 仍然没有封住的风险
 

@@ -74,6 +74,7 @@ node "$root\agent\src\cli.ts" `
 | `--python <path>` | dq_core 使用的 Python；默认项目内 `.conda` |
 | `--task <text>` | 首个任务；也可以直接写位置参数 |
 | `--once` | 只跑首个任务后退出 |
+| `--max-questions <n>` | 每次 run 最多问几个非阻塞问题；默认 8，允许 1–50 |
 | `--help` | 显示用法 |
 
 会话内的人类命令：
@@ -85,7 +86,22 @@ node "$root\agent\src\cli.ts" `
 | `/quit` | 退出 |
 | `/help` | 显示帮助 |
 
-事件日志写在 `<workspace>/.state/agent-cli/<run_id>.jsonl`，退出时打印路径。日志记录用户消息、工具开始/结束、审批决定、提交/回滚和退出状态；不记录审批 token。
+出现 `[主动澄清]` 或 `[阻塞澄清]` 时，终端会显示问题、理由、已核查的调用和 2–4 个选项。以下输入只作用于当前问题，不发给模型：
+
+| 输入 | 作用 |
+| :--- | :--- |
+| `1` … `N` | 选择对应选项 |
+| `why` | 查看完整理由、已核查调用和不回答时的后果 |
+| `why N` | 只查看第 N 个选项的后果 |
+| `risk` | 查看影响范围，以及哪些选项会导向写入 |
+| `note` | 把这道题的说明导出为 `<run_id>.<question_id>.explain.md` |
+| `skip` | 采用保守回退；阻塞问题不允许 |
+| 空行 | 非阻塞：采用保守回退；阻塞：重新提示 |
+| 其它文本 | 自由输入；还要再输入 `confirm` 才会记录 |
+
+回答不是审批。即使你选择“删除这一列”，模型仍要调用 `propose_plan`，由你审批具体预览。四类标签、字段和记录格式见 [`../architecture/08-clarification-requests.md`](../architecture/08-clarification-requests.md)。
+
+事件日志写在 `<workspace>/.state/agent-cli/<run_id>.jsonl`，退出时打印路径；同目录的 `<run_id>.decisions.md` 是每个问题的决策摘要。日志记录用户消息、工具调用、澄清问答、审批决定、提交/回滚和退出状态；不记录审批 token，也不记录单元格值。
 
 退出码：
 

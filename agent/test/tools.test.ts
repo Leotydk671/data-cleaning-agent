@@ -35,26 +35,46 @@ test("a domain failure becomes an error result with the dq code", async (t) => {
   assert.match(result.content[0].text, /^ERROR missing_column:/);
 });
 
+const askPayload = {
+  kind: "ambiguity",
+  question: "Which column should hold the note?",
+  reason: "Two columns look like notes; the request does not say which one.",
+  checked: ["call_1"],
+  options: [
+    { label: "note", effect: "Write to the note column", recommended: true },
+    { label: "id", effect: "Write to the id column" },
+  ],
+  default: "keep_as_is",
+  blocking: false,
+};
+
 test("ask_user stays in the host and never approves anything", async (t) => {
   const { workspace } = makeWorkspace(t);
-  const asked: string[] = [];
+  const asked: unknown[] = [];
   const tools = buildDqTools(
-    bridgeBackend(bridgeFor(workspace, "guarded"), async (question) => {
-      asked.push(question);
-      return "use the note column";
+    bridgeBackend(bridgeFor(workspace, "guarded"), async (request) => {
+      asked.push(request);
+      return {
+        question_id: "q_001_abcdef",
+        answer: "1. note",
+        choice: { index: 1, label: "note" },
+        source: "user" as const,
+        approval: false as const,
+      };
     }),
   );
 
-  const result = await tool(tools, "ask_user").execute("c1", { question: "Which column?" });
+  const result = await tool(tools, "ask_user").execute("c1", askPayload);
   assert.equal(result.isError, undefined);
-  assert.deepEqual(result.details.result, { answer: "use the note column", approval: false });
-  assert.deepEqual(asked, ["Which column?"]);
+  assert.equal(result.details.result.approval, false);
+  assert.equal(result.details.result.choice.label, "note");
+  assert.equal((asked[0] as { kind: string }).kind, "ambiguity");
 });
 
 test("ask_user without a user channel fails loudly", async (t) => {
   const { workspace } = makeWorkspace(t);
   const tools = buildDqTools(bridgeBackend(bridgeFor(workspace, "guarded")));
-  const result = await tool(tools, "ask_user").execute("c1", { question: "Which column?" });
+  const result = await tool(tools, "ask_user").execute("c1", askPayload);
 
   assert.equal(result.isError, true);
   assert.equal(result.details.error.code, "ask_user_unavailable");
