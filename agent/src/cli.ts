@@ -10,7 +10,8 @@
  * characters of the core-generated preview hash. A wrong prefix is retried at
  * most three times; `n`, blank input, EOF, or any non-TTY path mean "not approved".
  */
-import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -30,7 +31,24 @@ import { createDqSession } from "./host.ts";
 import { checkModelView, modelViewMatchesProposal, type ModelView } from "./model-view.ts";
 import type { ToolName } from "./manifest.ts";
 import { BridgeError, PythonBridge, type Autonomy } from "./python-bridge.ts";
-import { bridgeBackend, type DqToolBackend } from "./tools.ts";
+import { bridgeBackend, type DqToolBackend, type ToolCallContext } from "./tools.ts";
+import {
+  DEFAULT_LABEL,
+  parseInput,
+  renderCard,
+  renderDecisionsMarkdown,
+  renderFreeTextConfirmation,
+  renderNote,
+  renderRisk,
+  renderWhy,
+  validateRequest,
+  type AskUserRequest,
+  type AskUserResult,
+  type AuditRecord,
+  type CardContext,
+  type QuestionDefault,
+  type ToolCallFact,
+} from "./question.ts";
 
 const HELP = `dq 数据质量智能体（最薄 CLI）
 
@@ -44,6 +62,7 @@ const HELP = `dq 数据质量智能体（最薄 CLI）
   --agent-dir <path>   模型与凭据配置目录（默认 agent/.pi-agent）
   --python <path>      dq_core 使用的 Python（默认项目内 .conda）
   --once               只处理首个任务，然后退出
+  --max-questions <n>  每次 run 最多问几个非阻塞问题（默认 8，1..50）
   --task <text>        任务文本；也可以直接写位置参数
   --help               显示本说明
 
@@ -94,6 +113,7 @@ interface CliOptions {
   agentDir: string;
   pythonPath: string;
   once: boolean;
+  maxQuestions: number;
   task?: string;
   help: boolean;
 }
@@ -166,6 +186,7 @@ export function parseCliArgs(argv: string[], env: NodeJS.ProcessEnv = process.en
     agentDir: resolve(import.meta.dirname, "..", ".pi-agent"),
     pythonPath: defaultPythonPath(env),
     once: false,
+    maxQuestions: 8,
     help: false,
   };
   const positional: string[] = [];
@@ -177,6 +198,20 @@ export function parseCliArgs(argv: string[], env: NodeJS.ProcessEnv = process.en
       options.help = true;
     } else if (argument === "--once") {
       options.once = true;
+    } else if (argument === "--max-questions") {
+      const [value, next] = optionValue(argv, index, argument);
+      const parsed = Number(value);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
+        throw new CliUsageError("--max-questions 必须是 1..50 的整数");
+      }
+      options.maxQuestions = parsed;
+      index = next;
+    } else if (argument.startsWith("--max-questions=")) {
+      const parsed = Number(argument.slice("--max-questions=".length));
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
+        throw new CliUsageError("--max-questions 必须是 1..50 的整数");
+      }
+      options.maxQuestions = parsed;
     } else if (argument === "--workspace") {
       [options.workspace, index] = optionValue(argv, index, argument);
     } else if (argument.startsWith("--workspace=")) {
@@ -348,15 +383,25 @@ function clipAudit(value: unknown, limit = 40_000): string {
 
 class AuditLog {
   readonly path: string;
+  readonly runId: string;
+  readonly decisionsPath: string;
+  readonly #directory: string;
   #sequence = 0;
 
   constructor(workspace: string, runId: string) {
     const directory = join(workspace, ".state", "agent-cli");
     mkdirSync(directory, { recursive: true });
-    this.path = join(directory, `${runId}.jsonl`);
+    this.#directory = directory;
+    this.runId = runId;
+    this.path = join(directory, runId + ".jsonl");
+    this.decisionsPath = join(directory, runId + ".decisions.md");
   }
 
-  write(type: string, data: Record<string, unknown> = {}): void {
+  explainPath(questionId: string): string {
+    return join(this.#directory, this.runId + "." + questionId + ".explain.md");
+  }
+
+  write(type: string, data: Record<string, unknown> = {}): number {
     this.#sequence += 1;
     const record = {
       timestamp: new Date().toISOString(),
@@ -368,7 +413,37 @@ class AuditLog {
       if (typeof value === "bigint") return value.toString();
       return value;
     }) + "\n", "utf8");
+    return this.#sequence;
   }
+}
+
+const QUESTION_BUDGET = 8;
+
+function sha256Json(value: unknown): string {
+  return createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex");
+}
+
+function isEmptyResult(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === "object") return Object.keys(value as Record<string, unknown>).length === 0;
+  return false;
+}
+
+/** Column/table names only; never cell values. */
+function collectTargets(args: Record<string, unknown>): string[] {
+  const targets: string[] = [];
+  for (const key of ["column", "name"]) {
+    const value = args[key];
+    if (typeof value === "string" && value) targets.push(value);
+  }
+  for (const key of ["columns", "keys"]) {
+    const value = args[key];
+    if (Array.isArray(value)) {
+      for (const item of value) if (typeof item === "string" && item) targets.push(item);
+    }
+  }
+  return [...new Set(targets)].slice(0, 8);
 }
 
 function printStatus(io: CliIO, status: Awaited<ReturnType<PythonBridge["workspaceStatus"]>>): void {
@@ -403,15 +478,53 @@ class HostPolicyBackend implements DqToolBackend {
   #bridge: PythonBridge;
   #io: CliIO;
   #audit: AuditLog;
+  #toolCalls = new Map<string, ToolCallFact>();
+  #questionIndex = 0;
+  #questionSeq = 0;
+  #activeQuestionId: string | null = null;
+  #maxQuestions: number;
 
-  constructor(inner: DqToolBackend, bridge: PythonBridge, io: CliIO, audit: AuditLog) {
+  constructor(inner: DqToolBackend, bridge: PythonBridge, io: CliIO, audit: AuditLog, maxQuestions = QUESTION_BUDGET) {
     this.#inner = inner;
     this.#bridge = bridge;
     this.#io = io;
     this.#audit = audit;
+    this.#maxQuestions = maxQuestions;
   }
 
-  async callTool(tool: ToolName, args: Record<string, unknown>, options: { signal?: AbortSignal } = {}): Promise<unknown> {
+  async callTool(tool: ToolName, args: Record<string, unknown>, options: ToolCallContext = {}): Promise<unknown> {
+    const toolCallId = options.toolCallId ?? ("call_" + (this.#toolCalls.size + 1));
+    const targets = collectTargets(args);
+    this.#toolCalls.set(toolCallId, {
+      toolCallId,
+      tool,
+      sequence: this.#toolCalls.size + 1,
+      targets,
+    });
+    this.#audit.write("tool.call", {
+      tool_call_id: toolCallId,
+      tool,
+      arg_keys: Object.keys(args).sort(),
+      args_sha256: sha256Json(args),
+      targets,
+    });
+    try {
+      const result = await this.#callToolInner(tool, args, options);
+      this.#audit.write("tool.result", {
+        tool_call_id: toolCallId,
+        tool,
+        ok: true,
+        result_sha256: sha256Json(result),
+        result_empty: isEmptyResult(result),
+      });
+      return result;
+    } catch (error) {
+      this.#audit.write("tool.result", { tool_call_id: toolCallId, tool, ok: false });
+      throw error;
+    }
+  }
+
+  async #callToolInner(tool: ToolName, args: Record<string, unknown>, options: ToolCallContext = {}): Promise<unknown> {
     if (tool !== "propose_plan") {
       return await this.#inner.callTool(tool, args, options);
     }
@@ -498,22 +611,170 @@ class HostPolicyBackend implements DqToolBackend {
     });
   }
 
-  async askUser(question: string, options: string[] | undefined, signal?: AbortSignal): Promise<string> {
-    this.#audit.write("user.question", { question, options: options ?? null });
-    let prompt = `\n[agent 提问] ${escapeUnsafeText(question)}\n`;
-    if (options?.length) {
-      prompt += options.map((option, index) => `  ${index + 1}. ${escapeUnsafeText(option)}`).join("\n") + "\n";
+  async askUser(raw: AskUserRequest, options: ToolCallContext = {}): Promise<AskUserResult> {
+    const request = validateRequest(raw, {
+      toolCalls: this.#toolCalls,
+      questionIndex: this.#questionIndex + 1,
+    });
+    if (!request.blocking && this.#questionIndex >= this.#maxQuestions) {
+      this.#audit.write("question.budget_exhausted", { question_index: this.#questionIndex + 1 });
+      throw new BridgeError(
+        "question_budget_exhausted",
+        "this run already asked " + this.#questionIndex + " questions; merge what is left into one question, or continue with read-only tools",
+      );
     }
-    prompt += "回答 > ";
-    let answer: string;
+    this.#questionIndex += 1;
+    this.#questionSeq += 1;
+    const questionId = "q_" + String(this.#questionSeq).padStart(3, "0") + "_" + randomUUID().replace(/-/g, "").slice(0, 6);
+    this.#activeQuestionId = questionId;
+    const ctx: CardContext = { questionId, index: this.#questionIndex, toolCalls: this.#toolCalls };
+    this.#audit.write("question.asked", {
+      question_id: questionId,
+      question_index: this.#questionIndex,
+      kind: request.kind,
+      blocking: request.blocking,
+      default: request.default,
+      reason: request.reason,
+      checked: request.checked,
+      options: request.options,
+      origin: "agent_initiated",
+      tool_call_id: options.toolCallId ?? null,
+    });
+    this.#io.stdout.write(renderCard(request, ctx));
     try {
-      answer = await this.#io.readLine(prompt);
-    } catch (error) {
-      if (error instanceof CliEofError) throw new BridgeError("ask_user_cancelled", "terminal input ended");
-      throw error;
+      for (;;) {
+        let line: string;
+        try {
+          line = await this.#io.readLine("回答 > ");
+        } catch (error) {
+          if (error instanceof CliEofError) {
+            this.#audit.write("question.cancelled", { question_id: questionId, reason: "eof" });
+            this.#writeDecisions();
+            throw new BridgeError("ask_user_cancelled", "terminal input ended");
+          }
+          throw error;
+        }
+        const input = parseInput(line, request.options.length);
+        if (input.kind === "empty") {
+          if (request.blocking) {
+            this.#io.stdout.write("这是阻塞问题，必须选择，或先看 why / risk。\n");
+            continue;
+          }
+          return this.#applyDefault(questionId, request);
+        }
+        if (input.kind === "choose") {
+          const option = request.options[input.index - 1];
+          const text = input.index + ". " + option.label;
+          this.#audit.write("question.answered", {
+            question_id: questionId,
+            choice_index: input.index,
+            choice_label: option.label,
+            source: "user",
+            answer: text,
+          });
+          this.#writeDecisions();
+          return { question_id: questionId, answer: text, choice: { index: input.index, label: option.label }, source: "user", approval: false };
+        }
+        if (input.kind === "why") {
+          if (input.index !== null && (input.index < 1 || input.index > request.options.length)) {
+            this.#io.stdout.write("没有第 " + input.index + " 个选项。\n");
+            continue;
+          }
+          this.#audit.write("question.viewed_reason", { question_id: questionId, option_index: input.index });
+          this.#io.stdout.write(renderWhy(request, ctx, input.index));
+          continue;
+        }
+        if (input.kind === "risk") {
+          this.#audit.write("question.viewed_risk", { question_id: questionId });
+          this.#io.stdout.write(renderRisk(request));
+          continue;
+        }
+        if (input.kind === "note") {
+          const notePath = this.#audit.explainPath(questionId);
+          writeFileSync(notePath, renderNote(request, ctx, questionId), "utf8");
+          this.#audit.write("question.note_exported", { question_id: questionId, path: notePath });
+          this.#io.stdout.write("已导出：" + notePath + "\n");
+          continue;
+        }
+        if (input.kind === "skip") {
+          if (request.blocking) {
+            this.#io.stdout.write("阻塞问题不能跳过；必须回答。\n");
+            continue;
+          }
+          return this.#applyDefault(questionId, request);
+        }
+        if (input.kind === "help") {
+          this.#io.stdout.write("数字=选择；why=理由；why N=第 N 项后果；risk=影响；note=导出说明"
+            + (request.blocking ? "" : "；skip=保守回退") + "\n");
+          continue;
+        }
+        const loweredFree = input.text.toLowerCase();
+        if (loweredFree === "confirm" || loweredFree === "edit") {
+          this.#io.stdout.write("这里没有待确认或待修改的内容；请直接输入答案，或输入数字选择选项。\n");
+          continue;
+        }
+        this.#io.stdout.write(renderFreeTextConfirmation(input.text));
+        let confirmed: string;
+        try {
+          confirmed = await this.#io.readLine("确认 > ");
+        } catch (error) {
+          if (error instanceof CliEofError) {
+            this.#audit.write("question.cancelled", { question_id: questionId, reason: "eof" });
+            this.#writeDecisions();
+            throw new BridgeError("ask_user_cancelled", "terminal input ended");
+          }
+          throw error;
+        }
+        if (confirmed.trim().toLowerCase() !== "confirm") {
+          this.#audit.write("question.free_text_discarded", { question_id: questionId });
+          this.#io.stdout.write("未记录。请重新选择，或输入你要的答案。\n");
+          continue;
+        }
+        this.#audit.write("question.free_text", { question_id: questionId, text: input.text, confirmed: true });
+        this.#writeDecisions();
+        return { question_id: questionId, answer: input.text, choice: null, source: "free_text", approval: false };
+      }
+    } finally {
+      this.#activeQuestionId = null;
     }
-    this.#audit.write("user.answer", { answer });
-    return answer;
+  }
+
+  #applyDefault(questionId: string, request: AskUserRequest): AskUserResult {
+    const value = request.default as QuestionDefault;
+    const label = DEFAULT_LABEL[value];
+    this.#audit.write("question.defaulted", { question_id: questionId, default: value });
+    this.#writeDecisions();
+    this.#io.stdout.write("已采用保守回退：" + label + "（这是默认值，不是你的确认；没有写入任何数据）。\n");
+    return { question_id: questionId, answer: label, choice: null, source: "default", approval: false };
+  }
+
+  interrupt(reason: string): void {
+    if (!this.#activeQuestionId) return;
+    this.#audit.write("question.cancelled", { question_id: this.#activeQuestionId, reason });
+    this.#activeQuestionId = null;
+    this.#writeDecisions();
+  }
+
+  finalizeDecisions(): void {
+    this.#writeDecisions();
+  }
+
+  #writeDecisions(): void {
+    try {
+      const text = readFileSync(this.#audit.path, "utf8");
+      const records: AuditRecord[] = [];
+      for (const line of text.split("\n")) {
+        if (!line.trim()) continue;
+        try {
+          records.push(JSON.parse(line) as AuditRecord);
+        } catch {
+          // A crash may leave a half-written last line; keep everything before it.
+        }
+      }
+      writeFileSync(this.#audit.decisionsPath, renderDecisionsMarkdown(records, this.#audit.runId), "utf8");
+    } catch {
+      // Derived view only; never fail a run because it could not be written.
+    }
   }
 
   #finishReview(proposal: ProposalView, decision: ReviewDecision, reason: string, summaryHash?: string): ReviewOutcome {
@@ -757,7 +1018,18 @@ export async function runCli(argv: string[] = process.argv.slice(2), dependencie
   const env = dependencies.env ?? process.env;
   let session: Awaited<ReturnType<typeof createDqSession>> | null = null;
   let audit: AuditLog | null = null;
+  let policyBackend: HostPolicyBackend | null = null;
   let exitCode = 0;
+  const onSigint = () => {
+    try {
+      audit?.write("session.interrupted", { reason: "sigint" });
+    } catch {
+      // Never let cleanup hide the interrupt.
+    }
+    policyBackend?.interrupt("sigint");
+    process.exit(130);
+  };
+  process.once("SIGINT", onSigint);
 
   try {
     const options = parseCliArgs(argv, env);
@@ -791,7 +1063,8 @@ export async function runCli(argv: string[] = process.argv.slice(2), dependencie
 
     const status = await bridge.workspaceStatus();
     const { modelRuntime, model } = await resolveModel(options.agentDir, options.model);
-    const backend = new HostPolicyBackend(bridgeBackend(bridge, undefined), bridge, io, audit);
+    const backend = new HostPolicyBackend(bridgeBackend(bridge, undefined), bridge, io, audit, options.maxQuestions);
+    policyBackend = backend;
     session = await createDqSession({
       cwd: options.workspace,
       agentDir: options.agentDir,
@@ -885,6 +1158,7 @@ export async function runCli(argv: string[] = process.argv.slice(2), dependencie
     }
     return exitCode;
   } finally {
+    process.removeListener("SIGINT", onSigint);
     if (session) session.dispose();
     if (audit) {
       try {
@@ -892,7 +1166,17 @@ export async function runCli(argv: string[] = process.argv.slice(2), dependencie
       } catch {
         // The shell is already ending; never hide the original failure.
       }
+      try {
+        policyBackend?.finalizeDecisions();
+      } catch {
+        // Derived view only.
+      }
       io.stdout.write(`\n事件日志: ${audit.path}\n`);
+      try {
+        io.stdout.write("决策记录: " + audit.decisionsPath + "\n");
+      } catch {
+        // Never hide the original failure.
+      }
     }
     io.close();
   }

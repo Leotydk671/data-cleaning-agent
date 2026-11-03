@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CliEofError, runCli } from "../src/cli.ts";
+import { CliEofError, parseCliArgs, runCli } from "../src/cli.ts";
 import { TOOL_NAMES } from "../src/manifest.ts";
 import { bridgeFor, makeWorkspace, pythonPath, setCellPlan, tempRoot } from "./helpers.ts";
 
@@ -64,20 +64,45 @@ function lastToolPayload(messages) {
     if (payload && typeof payload.proposal_id === "string" && typeof payload.preview_hash === "string") {
       return { kind: "propose", payload };
     }
+    if (payload && typeof payload.question_id === "string" && payload.approval === false) {
+      return { kind: "asked", payload };
+    }
   } catch {
     // An error tool result is a terminal state for this test model.
   }
   return { kind: "error", payload: String(content) };
 }
 
-function nextToolCall(kind, payload) {
+function nextToolCall(kind, payload, scenario = "normal") {
   if (kind === "start") {
+    if (scenario === "ask") {
+      return {
+        id: "call_cli_ask",
+        type: "function",
+        function: {
+          name: "ask_user",
+          arguments: JSON.stringify({
+            kind: "preference",
+            question: "N/A should be treated as missing or as a known category?",
+            reason: "N/A is 12% of the column and its distribution differs from the other missing markers.",
+            checked: [],
+            options: [
+              { label: "missing", effect: "Handle it like the other 87 missing values", recommended: true, writes: true },
+              { label: "category", effect: "Keep the value and exclude it from missingness", writes: true },
+            ],
+            default: "keep_as_is",
+            blocking: false,
+          }),
+        },
+      };
+    }
     return {
       id: "call_cli_inspect",
       type: "function",
       function: { name: "inspect", arguments: JSON.stringify({ columns: null, limit: 2 }) },
     };
   }
+  if (kind === "asked") return null;
   if (kind === "inspect") {
     return {
       id: "call_cli_propose",
@@ -92,7 +117,7 @@ function nextToolCall(kind, payload) {
   return null;
 }
 
-function startScriptedModel() {
+function startScriptedModel(scenario = "normal") {
   const requests: any[] = [];
   const server = http.createServer((req, res) => {
     let body = "";
@@ -105,7 +130,7 @@ function startScriptedModel() {
       const payload = JSON.parse(body);
       requests.push(payload);
       const state = lastToolPayload(payload.messages || []);
-      const call = nextToolCall(state.kind, state.payload);
+      const call = nextToolCall(state.kind, state.payload, scenario);
       if (payload.stream === false) {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({
@@ -387,4 +412,67 @@ test("--once exits non-zero when the model turn fails", async (t) => {
   const after = await bridgeFor(workspace, "review").workspaceStatus();
   assert.equal(after.head, before.head);
   assert.equal(after.versions.length, 1);
+});
+test("ask_user renders a structured card, records the answer and never approves", async (t) => {
+  const { workspace } = makeWorkspace(t);
+  const fake = await startScriptedModel("ask");
+  t.after(() => fake.server.close());
+  const agentDir = makeAgentDir(t, fake.port);
+  const { io, stdout } = scriptedIO(["why 2", "risk", "note", "1"]);
+
+  const code = await runCli(cliArgs(workspace, agentDir, ["check the data"]), { io });
+  assert.equal(code, 0, stdout.text());
+  const text = stdout.text();
+  assert.match(text, /\[主动澄清\] · 偏好/);
+  assert.match(text, /第 1 个问题/);
+  assert.match(text, /其他（自行输入）/);
+  assert.match(text, /选它之后仍需 propose_plan 和审批/);
+  assert.match(text, /已采用|已导出/);
+
+  const audit = auditText(workspace);
+  assert.match(audit, /"type":"tool.start","tool":"ask_user"/);
+  assert.match(audit, /"type":"question.asked"/);
+  assert.match(audit, /"origin":"agent_initiated"/);
+  assert.match(audit, /"type":"question.viewed_reason"/);
+  assert.match(audit, /"type":"question.viewed_risk"/);
+  assert.match(audit, /"type":"question.note_exported"/);
+  assert.match(audit, /"type":"question.answered"/);
+  assert.match(audit, /"choice_index":1/);
+  assert.doesNotMatch(audit, /"type":"approval.commit"/);
+
+  const directory = join(workspace, ".state", "agent-cli");
+  const decisions = readdirSync(directory).filter((name) => name.endsWith(".decisions.md"));
+  assert.equal(decisions.length, 1);
+  const decisionsText = readFileSync(join(directory, decisions[0]), "utf8");
+  assert.match(decisionsText, /## Q1 · 偏好 · 非阻塞/);
+  assert.match(decisionsText, /决定：\*\*1\. missing\*\*/);
+  assert.match(decisionsText, /知情记录：看过理由、看过影响/);
+});
+
+test("--max-questions is configurable and bounded", () => {
+  const parsed = parseCliArgs(["--model", "mock/mock-1", "--max-questions", "3"], {} as NodeJS.ProcessEnv);
+  assert.equal(parsed.maxQuestions, 3);
+  assert.throws(() => parseCliArgs(["--model", "mock/mock-1", "--max-questions", "0"], {} as NodeJS.ProcessEnv), /1\.\.50/);
+});
+
+test("an empty answer adopts the conservative default and records it as such", async (t) => {
+  const { workspace } = makeWorkspace(t);
+  const fake = await startScriptedModel("ask");
+  t.after(() => fake.server.close());
+  const agentDir = makeAgentDir(t, fake.port);
+  const { io, stdout } = scriptedIO([""]);
+
+  const code = await runCli(cliArgs(workspace, agentDir, ["check the data"]), { io });
+  assert.equal(code, 0, stdout.text());
+  assert.match(stdout.text(), /已采用保守回退/);
+
+  const audit = auditText(workspace);
+  assert.match(audit, /"type":"question.defaulted"/);
+  assert.match(audit, /"default":"keep_as_is"/);
+  assert.doesNotMatch(audit, /"type":"question.answered"/);
+
+  const directory = join(workspace, ".state", "agent-cli");
+  const decisions = readdirSync(directory).filter((name) => name.endsWith(".decisions.md"));
+  const decisionsText = readFileSync(join(directory, decisions[0]), "utf8");
+  assert.match(decisionsText, /这是默认值，不是用户确认/);
 });
