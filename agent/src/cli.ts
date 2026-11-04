@@ -446,6 +446,46 @@ function collectTargets(args: Record<string, unknown>): string[] {
   return [...new Set(targets)].slice(0, 8);
 }
 
+function printExportResult(io: CliIO, value: unknown): void {
+  const body = objectValue(value);
+  if (!body) {
+    io.stdout.write(displayJson(value) + "\n");
+    return;
+  }
+  const path = stringValue(body.path);
+  const report = stringValue(body.report_path);
+  io.stdout.write("\n?????transport????????\n");
+  if (path) io.stdout.write(`  CSV: ${escapeUnsafeText(path)}\n`);
+  if (report) io.stdout.write(`  ??: ${escapeUnsafeText(report)}\n`);
+  if (stringValue(body.version)) io.stdout.write(`  ??: ${escapeUnsafeText(String(body.version))}\n`);
+  io.stdout.write(`  ??: ${String(body.row_count ?? "?")}  ??: ${Array.isArray(body.columns) ? body.columns.length : "?"}\n`);
+  const checks = Array.isArray(body.checks) ? body.checks : [];
+  for (const raw of checks) {
+    const check = objectValue(raw);
+    if (!check || check.status === "pass") continue;
+    const fingerprint = stringValue(check.fingerprint);
+    io.stdout.write(`  ?? ${escapeUnsafeText(String(check.code))}: ${escapeUnsafeText(String(check.status))}${fingerprint ? ` fp=${escapeUnsafeText(fingerprint)}` : ""}\n`);
+  }
+  const waivers = Array.isArray(body.waivers) ? body.waivers : [];
+  for (const raw of waivers) {
+    const waiver = objectValue(raw);
+    if (!waiver) continue;
+    io.stdout.write(`  ?? ${escapeUnsafeText(String(waiver.check))}: ${escapeUnsafeText(String(waiver.reason ?? ""))}\n`);
+  }
+  const limitations = Array.isArray(body.limitations) ? body.limitations.slice(0, 3) : [];
+  for (const limitation of limitations) {
+    io.stdout.write(`  - ${escapeUnsafeText(String(limitation))}\n`);
+  }
+}
+
+function unquoteArgument(value: string): string {
+  const text = value.trim();
+  if (text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")))) {
+    return text.slice(1, -1);
+  }
+  return text;
+}
+
 function printStatus(io: CliIO, status: Awaited<ReturnType<PythonBridge["workspaceStatus"]>>): void {
   io.stdout.write(`\n工作区: ${escapeUnsafeText(status.workspace)}\n`);
   io.stdout.write(`数据集: ${escapeUnsafeText(status.dataset_id)}\n`);
@@ -681,6 +721,7 @@ class HostPolicyBackend implements DqToolBackend {
         if (input.kind === "choose") {
           const option = request.options[input.index - 1];
           const text = input.index + ". " + option.label;
+          let decisionId: string | null = null;
           this.#audit.write("question.answered", {
             question_id: questionId,
             choice_index: input.index,
@@ -688,8 +729,44 @@ class HostPolicyBackend implements DqToolBackend {
             source: "user",
             answer: text,
           });
+          if (option.decision) {
+            const recorded = await this.#bridge.recordUserDecision({
+              question_id: questionId,
+              question: request.question,
+              answer_text: text,
+              option_index: input.index,
+              option_label: option.label,
+              option_effect: option.effect,
+              column: option.decision.column,
+              kind: option.decision.kind,
+              ...(option.decision.kind === "domain_bound" && option.decision.lower !== undefined
+                ? { lower: option.decision.lower }
+                : {}),
+              ...(option.decision.kind === "domain_bound" && option.decision.upper !== undefined
+                ? { upper: option.decision.upper }
+                : {}),
+              ...(option.decision.kind === "approve_modify"
+                ? { replacement: option.decision.replacement as string | number | boolean | null }
+                : {}),
+              source: "user",
+            });
+            decisionId = recorded.decision_id;
+            this.#audit.write("question.decision_recorded", {
+              question_id: questionId,
+              evidence_id: recorded.evidence_id,
+              decision_id: recorded.decision_id,
+              base_version: recorded.base_version,
+            });
+          }
           this.#writeDecisions();
-          return { question_id: questionId, answer: text, choice: { index: input.index, label: option.label }, source: "user", approval: false };
+          return {
+            question_id: questionId,
+            answer: text,
+            choice: { index: input.index, label: option.label },
+            source: "user",
+            approval: false,
+            ...(decisionId ? { decision_id: decisionId } : {}),
+          };
         }
         if (input.kind === "why") {
           if (input.index !== null && (input.index < 1 || input.index > request.options.length)) {
@@ -1146,6 +1223,27 @@ export async function runCli(argv: string[] = process.argv.slice(2), dependencie
       }
       if (command === "/status") {
         printStatus(io, await bridge.workspaceStatus());
+        continue;
+      }
+      if (command.startsWith("/export")) {
+        const target = unquoteArgument(command.slice("/export".length));
+        if (!target) {
+          io.stderr.write("??: /export <path>?????????????\n");
+          continue;
+        }
+        try {
+          const exported = await bridge.exportDataset(target);
+          printExportResult(io, exported);
+          audit.write("host.export", { path: target, result: clipAudit(exported) });
+        } catch (error) {
+          if (error instanceof BridgeError) {
+            io.stderr.write(`????? ${error.code}: ${escapeUnsafeText(error.message)}\n`);
+            if (Object.keys(error.details).length) io.stderr.write(displayJson(error.details) + "\n");
+            audit.write("host.export_failed", { path: target, code: error.code, details: clipAudit(error.details) });
+            continue;
+          }
+          throw error;
+        }
         continue;
       }
       if (command.startsWith("/revert")) {

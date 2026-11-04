@@ -152,3 +152,33 @@ test("decisions.md distinguishes a user choice from a conservative fallback", ()
   ], "run_x");
   assert.match(defaulted, /这是默认值，不是用户确认/);
 });
+
+test("validateRequest accepts a structured domain-bound decision and shows it on the card", () => {
+  const request = validateRequest({
+    ...base,
+    options: [
+      { label: "按 0 到 120 处理", effect: "把越界值改为确认过的边界", decision: { column: "age", kind: "domain_bound", lower: 0, upper: 120 } },
+      { label: "不改", effect: "保留原值" },
+    ],
+  }, ctx());
+  assert.deepEqual(request.options[0].decision, { column: "age", kind: "domain_bound", lower: 0, upper: 120 });
+  const card = renderCard(request, { questionId: "q_001_abcdef", index: 1, toolCalls: calls });
+  assert.match(card, /将记录的用户决定/);
+  assert.match(card, /列 age/);
+  assert.match(card, /下界 0/);
+  assert.match(card, /上界 120/);
+});
+
+test("validateRequest rejects a malformed decision payload", () => {
+  const withOption = (decision: unknown) => validateRequest({
+    ...base,
+    options: [
+      { label: "A", effect: "a", decision },
+      { label: "B", effect: "b" },
+    ],
+  }, ctx());
+  assert.throws(() => withOption({ column: "age", kind: "approve_modify" }), /needs a replacement/);
+  assert.throws(() => withOption({ column: "age", kind: "domain_bound", lower: 10, upper: 0 }), /must not exceed/);
+  assert.throws(() => withOption({ column: "age", kind: "domain_bound", replacement: 1 }), /does not take replacement/);
+  assert.throws(() => withOption({ column: "age", kind: "domain_bound", lower: 0, extra: 1 }), /unknown fields/);
+});

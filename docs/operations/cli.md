@@ -1,6 +1,6 @@
 # CLI：怎么跑、怎么审批、边界是什么
 
-状态：2026-11-02。现在有**两条入口**：
+状态：2026-11-04。现在有**两条入口**：
 
 - Python 管理 CLI `dq`：不需要模型，用于初始化、脚本化提案、查看 diff、审批、提交和验证；
 - Node/Pi 智能体 CLI `agent/src/cli.ts`：真正和模型对话，模型只能调用 6 个工具（5 个领域工具 + `ask_user`），宿主负责审批、提交、状态和回滚。
@@ -42,6 +42,8 @@ dq --workspace .dq status
 | `approve <proposal_id>` | 人类确认预览哈希前缀后，审批并提交 | 是 |
 | `commit <proposal_id>` | 提交不需要审批的提案 | 是 |
 | `verify [--version v_...] [--assertions file]` | 读断言并校验事件链；不带 `--assertions` 时只校验事件链，输出 `content_verified: false` | 否 |
+| `patch [--version v_...]` | 读取版本补丁，重算逻辑哈希并与 manifest 核对；输出单元格数和步骤摘要 | 否 |
+| `export --output <path> [--report <path>] [--waive CODE:fp] [--waiver-reason TEXT]` | 宿主侧质量闸门通过后写 transport export；输出必须在工作区外且不能覆盖已有文件 | 否 |
 
 > `--mode` 的两个值字面直觉与行为相反：`review` 是最严的逐提案审批档，`guarded` 是较松的风险分级档。权威定义见 [`concepts/02-canonical-terms.md`](../concepts/02-canonical-terms.md) 第 1 节；不要按字面猜。
 
@@ -86,6 +88,7 @@ node "$root\agent\src\cli.ts" `
 | :--- | :--- |
 | `/status` | 显示 HEAD、数据集、版本和事件数；不发给模型 |
 | `/revert <version>` | 回滚 HEAD；需要再次输入目标版本确认；不发给模型 |
+| `/export <path>` | 调用同一套宿主导出闸门；通过后写 CSV 和 `report.json`，失败时显示 `export_blocked` 详情；不发给模型 |
 | `/quit` | 退出 |
 | `/help` | 显示帮助 |
 
@@ -103,6 +106,8 @@ node "$root\agent\src\cli.ts" `
 | 其它文本 | 自由输入；还要再输入 `confirm` 才会记录 |
 
 回答不是审批。即使你选择“删除这一列”，模型仍要调用 `propose_plan`，由你审批具体预览。四类标签、字段和记录格式见 [`../architecture/08-clarification-requests.md`](../architecture/08-clarification-requests.md)。
+
+若选项带有结构化决定（`decision`：列名 + 领域边界或确认修改），选择它时宿主会先记录一条 `user_decision` 证据，再把 `decision_id` 交给模型；自由文本、`skip` 和空行回退都不会产生结构化决定。模型不能自己写这条证据。
 
 事件日志写在 `<workspace>/.state/agent-cli/<run_id>.jsonl`，退出时打印路径；同目录的 `<run_id>.decisions.md` 是每个问题的决策摘要。日志记录用户消息、工具调用、澄清问答、审批决定、提交/回滚和退出状态；不记录审批 token，也不记录单元格值。
 
@@ -123,6 +128,64 @@ node "$root\agent\src\cli.ts" `
 - **macOS 跑测试**：如果 Python 不在项目 `.conda`，先 `export DQ_PYTHON="$(which python3)"`，再在 `agent/` 目录执行 `npm ci && npm test`。
 - **diff 查看提示**：Windows 提示 `notepad`，macOS 提示 `open -t`，Linux 提示 `xdg-open`；只打印命令，不自动打开。
 - **CI 覆盖**：目前是 Windows + Ubuntu 两个系统；macOS 尚未纳入 CI，Mac 开发者按上面的 `DQ_PYTHON` 方式指定解释器即可。
+### 3.2 导出（transport export）
+
+导出是宿主专属动作，模型没有写文件工具。当前只有 **transport export**：它保证“导出的字节与当前 HEAD 一致、且没有未决写入”，不保证表已经干净，也不生成 `cleaned.columns.json` 或 `patch.parquet`。
+
+```powershell
+dq --workspace .dq export --output .\out\cleaned.csv
+```
+
+默认在 CSV 同目录写 `report.json`；`--report` 可以换路径。两个路径都必须在工作区外，且不能已存在。
+
+导出前的强制检查：
+
+- 版本表哈希与 manifest 一致，列集合一致，内部 `_rid` 非空且唯一；
+- 没有基于当前 HEAD 的活提案；读不出的提案 fail-closed；
+- 当前 HEAD 有 `VERIFY` 事件，且事件里的 `data_sha256` 等于重算值；
+- 宿主重跑 `detect`，没有 `disposition = "unresolved"` 的发现。
+
+`VERIFY_MISSING`、`VERIFY_FAILED`、`UNRESOLVED_FINDINGS` 可以豁免，但必须同时给出当前指纹和人写理由：
+
+```powershell
+dq --workspace .dq export --output .\out\cleaned.csv `
+  --waive VERIFY_MISSING:0123456789ab `
+  --waiver-reason "QA 已在离线环境人工核对，接受本次无 verify 导出"
+```
+
+指纹由错误详情里的 check 给出；复制旧数据的指纹会报 `waiver_unused`。豁免只代表“人已知情接受”，不代表检查通过，报告会记录 `human_asserted: true`。
+
+报告包含 HEAD、数据集、行列数、表哈希、逐列输入/导出哈希、每项检查、verify 历史、detect 覆盖范围与局限、提案分类、提交链、审批记录（不含 token）、豁免和 `limitations`。`ROLE_LABEL`、`ROLE_PROTECTED`、`TYPE_NUMERIC`、`TYPE_CATEGORICAL`、`RID_MAPPING` 因为没有 role 元数据，状态是 `not_checked`；不要把它当成绿色。
+
+智能体 CLI 里的人类命令是 `/export <path>`，走同一套 Python 闸门；失败时终端显示被阻断的检查，不会提交或修改 HEAD。
+### 3.3 逐格补丁（patch）
+
+每个 commit 版本在 `store/versions/<version>/patch.parquet` 保存逐格补丁。补丁由宿主对“步骤前表 / 步骤后表”做 diff 生成，模型不能读写；审批哈希覆盖 `patch_sha256`，提交时会重算并核对。
+
+```powershell
+dq --workspace .dq patch
+dq --workspace .dq patch --version v_0123456789ab
+```
+
+`dq patch` 会：
+
+- 读取 `patch.parquet` 和 parquet 元数据里的 header；
+- 重算逻辑哈希，必须等于 manifest 的 `patch.sha256`；
+- 核对单元格数；
+- 输出每个步骤的 `op`、`cell_count`、行/列变化和 `replay_mode`。
+
+提交时总是读取已批准预览的补丁，并按补丁 header 的 `replay_mode` 执行。当前生产算子仍全部是 `recompute`：提交会重算并核对补丁哈希。`replay_mode = "patch"` 的步骤则跳过算子实现，直接应用补丁；两种模式共用证据、preconditions 和 scope 检查。计划步骤身份、补丁步骤记录或当前算子模式只要有一处不一致，就整体拒绝，不回退重算。
+
+补丁只存 `before_hash` 和 `after_repr`，不复制整张 before 表；应用时按 `(rid, column)` 从当前表取 before，哈希不一致立即 `patch_before_mismatch`，不跳过。常见错误：
+
+| 错误码 | 含义 | 处理 |
+| :--- | :--- | :--- |
+| `patch_missing` | 该版本没有补丁（base 或旧版本） | 用 `dq patch` 看当前 HEAD；base 版本没有补丁是正常的 |
+| `patch_hash_mismatch` | 补丁内容与逻辑哈希或 manifest 不一致 | 视为篡改或损坏；不要继续导出 |
+| `patch_before_mismatch` | 当前单元格不是补丁记录的 before | 表被改过或补丁套错了版本；不要跳过 |
+| `patch_outside_target` | 补丁写到了步骤 scope/目标列之外 | 拒绝；检查补丁与 plan 的绑定 |
+| `patch_incomplete` | 补丁没有覆盖该步骤的全部改动格 | 拒绝；不要接受部分补丁 |
+| `patch_dtype_changed` | 应用补丁导致列 dtype 变化 | 拒绝；int 列写 null 这类提升不允许 |
 
 ## 4. 智能体 CLI 的审批流程
 
@@ -203,3 +266,21 @@ node "$root\agent\src\cli.ts" `
 | `invalid_revert` | 回滚字段缺失或格式错误 | 检查 `target_version`、`reason`、`actor` |
 | `preview_incomplete` | 预览缺文件、哈希不符或内容被换 | 重新生成提案 |
 | `evidence_generator_missing` | 算子缺证据生成器，例如 `convert_unit` | 当前不可用，不要重试 |
+| `export_blocked` | 导出闸门拒绝了本次导出，详情在 `checks` | 修掉 blocking 检查，或按指纹给出豁免 |
+| `waiver_unused` | 豁免指向的检查当前没有失败，或指纹不匹配 | 重新读当前指纹；不要复用旧数据的豁免 |
+| `invalid_waiver` | 豁免语法、理由长度或重复豁免不合法 | 用 `CODE:12位十六进制`，并给至少 8 个字符的理由 |
+| `output_exists` / `report_exists` | 目标 CSV 或报告已存在 | 换路径或先由人移走旧文件；导出不覆盖 |
+| `export_path_inside_workspace` | 目标落在工作区内 | 换到工作区外的目录 |
+| `invalid_export_path` | 输出和报告是同一个文件，或目标是目录 | 分别给两个文件路径 |
+| `export_roundtrip_failed` | 写出的 CSV 回读后与版本表不一致 | 视为宿主 bug；不要交付该文件 |
+| `export_detect_failed` | 导出时宿主重跑 detect 失败 | 先修 detect 的输入/工作区状态，再重试 |
+| `patch_mismatch` | 提交时重算的补丁与已批准的 `patch_sha256` 不一致 | 拒绝提交；重新生成提案 |
+| `outlier_write_unconfirmed` | 写入覆盖了统计离群候选格，但步骤没有引用同列、同版本的用户结构化决定 | 先 `ask_user` 让用户给出领域边界或确认修改；不要用检测器边界代替 |
+| `stat_bound_as_domain` | 写入值等于 MAD 的 `flag_lower` / `flag_upper`，但没有用户 `domain_bound` 决定 | 这仍是统计边界，不是领域边界；重新问用户 |
+| `decision_mismatch` | 引用的 `user_decision` 列不匹配，或写入值不在决定授权范围内 | 重新读决定内容；不要跨列复用或扩大范围 |
+| `invalid_user_decision` | 结构化决定缺字段、来源不是 `user`、数值非有限或下界大于上界 | 修正选项定义；模型不能伪造该证据 |
+| `patch_missing` | 已批准预览没有补丁文件 | 重新生成提案；预览补丁被清理后旧提案不能提交 |
+| `patch_binding_mismatch` | 补丁的 base、plan 或结果哈希与提案不一致 | 视为陈旧或调包；重新生成提案 |
+| `patch_plan_mismatch` | 补丁步骤与计划步骤的编号、ID、op、step_hash 或格数不一致 | 拒绝提交；检查补丁与计划绑定 |
+| `patch_step_missing` | 某步声明按补丁重放，但补丁没有该步的格子 | 拒绝提交；不要回退重算 |
+| `replay_mode_drift` | 补丁记录的重放模式与当前算子契约不一致 | 算子契约变过，重新 propose 并重新审批 |

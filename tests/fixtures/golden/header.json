@@ -1,0 +1,36 @@
+{
+ "source": "Adult training table sampled in the project workspace",
+ "source_sha256": "3319b2fef796cbf96ef520c0daf10b9d90c96ab68a2db2589daefc4ed175d11a",
+ "rows": 200,
+ "seed": 0,
+ "python": "3.12.16",
+ "pandas": "2.2.3",
+ "numpy": "1.26.4",
+ "team_clean_sha256": "3935a064e9bcdff4b5e028666df86df158b836f0a3012b987b68b0b7123d5ec9",
+ "vectors": {
+  "format_numeric": {
+   "file": "format_numeric.parquet",
+   "sha256": "c81f22a9baac4e4ede43ad6e928cf78cc4ecdc0eaaa4e61843b396be7a65d649",
+   "description": "Adult age sample, 5% unit pollution, plus 2 explicit locale/date traps",
+   "deviation": "ambiguous and date-like cells are left unchanged by our operator"
+  },
+  "format_categorical": {
+   "file": "format_categorical.parquet",
+   "sha256": "2fbc12223649021ab1ae1666d16c393e64f78abe7662608f97cec967ee96c4e7",
+   "description": "Adult workclass sample, 5% lowercase+trailing-space pollution",
+   "deviation": "none on this sample; sentinel values are not rewritten by map_categories"
+  },
+  "missing_numeric": {
+   "file": "missing_numeric.parquet",
+   "sha256": "f96d85270a3341e8beaf652504bb5eb3faa8440e7ea5013f2ca565e96e5da922",
+   "description": "Adult age sample with 5% missing cells; median fill",
+   "deviation": "none on this sample"
+  },
+  "missing_categorical": {
+   "file": "missing_categorical.parquet",
+   "sha256": "3f5f70fac26b36fd1a7b7c1966dc6987c62d4ab2dd2f218e3474e6108563888d",
+   "description": "Adult workclass sample with 5% missing cells; mode fill",
+   "deviation": "none on this sample; sentinel tokens are excluded from the mode reference"
+  }
+ }
+}

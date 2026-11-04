@@ -1,0 +1,9 @@
+id,amount,hours,zip,city
+T1,12.3 单位,40,12345,BOMBAY
+T2,"1,234",99,99999,?
+T3,7,35,12346,"US "
+T4,9,40,12347,Mumbai
+T5,11,39,12348,Delhi
+T6,8,42,12349,Chennai
+T7,6,38,12350,Kolkata
+T8,5,41,12351,Pune

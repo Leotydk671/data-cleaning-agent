@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CliEofError, parseCliArgs, runCli } from "../src/cli.ts";
 import { TOOL_NAMES } from "../src/manifest.ts";
@@ -355,6 +355,30 @@ test("d exports a verified diff and only prints the path", async (t) => {
   const log = auditText(workspace);
   assert.match(log, /"type":"diff_exported"/);
 });
+test("a human /export is blocked without verify and succeeds after the host gate passes", async (t) => {
+  const { workspace } = makeWorkspace(t);
+  const output = join(tempRoot, `cli-export-${Date.now()}-${Math.random().toString(16).slice(2)}`, "cleaned.csv");
+  const mock = await startScriptedModel();
+  t.after(() => mock.server.close());
+  const agentDir = makeAgentDir(t, mock.port);
+
+  const first = scriptedIO([`/export "${output}"`, "/quit"]);
+  const firstCode = await runCli(cliArgs(workspace, agentDir, []), { io: first.io });
+  assert.equal(firstCode, 0, first.stdout.text());
+  assert.match(first.stderr.text(), /export_blocked/);
+  assert.equal(existsSync(output), false);
+
+  const bridge = bridgeFor(workspace, "review");
+  await bridge.callTool("verify", { assertions: [{ kind: "row_count_leq", value: 10 }], version: null });
+  const second = scriptedIO([`/export "${output}"`, "/quit"]);
+  const secondCode = await runCli(cliArgs(workspace, agentDir, []), { io: second.io });
+  assert.equal(secondCode, 0, second.stdout.text());
+  assert.match(second.stdout.text(), /transport/);
+  assert.match(second.stdout.text(), /CSV:/);
+  assert.equal(existsSync(output), true);
+  assert.equal(existsSync(join(output, "..", "report.json")), true);
+});
+
 test("an approved commit passes verify before any revert", async (t) => {
   const { workspace } = makeWorkspace(t);
   const initial = await bridgeFor(workspace, "review").workspaceStatus();

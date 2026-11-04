@@ -35,11 +35,22 @@ export const DEFAULT_LABEL: Record<QuestionDefault, string> = {
   abort_run: "中止本次运行",
 };
 
+export type DecisionKind = "domain_bound" | "approve_modify";
+
+export interface DecisionPayload {
+  column: string;
+  kind: DecisionKind;
+  lower?: number;
+  upper?: number;
+  replacement?: string | number | boolean | null;
+}
+
 export interface AskUserOption {
   label: string;
   effect: string;
   recommended?: boolean;
   writes?: boolean;
+  decision?: DecisionPayload;
 }
 
 export interface AskUserRequest {
@@ -63,6 +74,7 @@ export interface AskUserResult {
   choice: AskUserChoice | null;
   source: "user" | "default" | "free_text";
   approval: false;
+  decision_id?: string | null;
 }
 
 export interface ToolCallFact {
@@ -147,11 +159,57 @@ export function validateRequest(raw: unknown, ctx: ValidationContext): AskUserRe
     if (options.some((existing) => existing.label === label)) {
       invalid("invalid_options", "option labels must be unique", { label });
     }
+    let decision: DecisionPayload | undefined;
+    if (option.decision !== undefined) {
+      const raw = option.decision;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        invalid("invalid_decision", "option.decision must be an object");
+      }
+      const body = raw as Record<string, unknown>;
+      const allowed = new Set(["column", "kind", "lower", "upper", "replacement"]);
+      const unknown = Object.keys(body).filter((key) => !allowed.has(key));
+      if (unknown.length) invalid("invalid_decision", "option.decision has unknown fields", { fields: unknown });
+      const column = asString(body.column, "option.decision.column", 1, 128);
+      const kind = body.kind;
+      if (kind !== "domain_bound" && kind !== "approve_modify") {
+        invalid("invalid_decision", "option.decision.kind must be domain_bound or approve_modify");
+      }
+      const numeric = (value: unknown, field: string): number => {
+        if (typeof value !== "number" || !Number.isFinite(value)) {
+          invalid("invalid_decision", "option.decision." + field + " must be a finite number");
+        }
+        return value as number;
+      };
+      if (kind === "domain_bound") {
+        if ("replacement" in body) invalid("invalid_decision", "domain_bound does not take replacement");
+        if (!("lower" in body) && !("upper" in body)) {
+          invalid("invalid_decision", "domain_bound needs a lower or upper value");
+        }
+        const lower = "lower" in body ? numeric(body.lower, "lower") : undefined;
+        const upper = "upper" in body ? numeric(body.upper, "upper") : undefined;
+        if (lower !== undefined && upper !== undefined && lower > upper) {
+          invalid("invalid_decision", "domain_bound lower must not exceed upper");
+        }
+        decision = { column, kind, ...(lower !== undefined ? { lower } : {}), ...(upper !== undefined ? { upper } : {}) };
+      } else {
+        if ("lower" in body || "upper" in body) invalid("invalid_decision", "approve_modify does not take lower or upper");
+        if (!("replacement" in body)) invalid("invalid_decision", "approve_modify needs a replacement value");
+        const replacement = body.replacement;
+        if (replacement !== null && !["string", "number", "boolean"].includes(typeof replacement)) {
+          invalid("invalid_decision", "approve_modify replacement must be a scalar or null");
+        }
+        if (typeof replacement === "number" && !Number.isFinite(replacement)) {
+          invalid("invalid_decision", "approve_modify replacement must be finite");
+        }
+        decision = { column, kind, replacement: replacement as string | number | boolean | null };
+      }
+    }
     options.push({
       label,
       effect,
       recommended: option.recommended === true,
       writes: option.writes === true,
+      ...(decision ? { decision } : {}),
     });
   }
 
@@ -239,6 +297,16 @@ export function renderCard(request: AskUserRequest, ctx: CardContext): string {
     const marker = option.recommended ? "（推荐）" : "";
     const writes = option.writes ? "  [写入需另行审批]" : "";
     lines.push("  " + (position + 1) + ". " + option.label + marker + " — " + option.effect + writes);
+    if (option.decision) {
+      const parts = ["列 " + option.decision.column, option.decision.kind === "domain_bound" ? "领域边界" : "确认修改"];
+      if (option.decision.kind === "domain_bound") {
+        if (option.decision.lower !== undefined) parts.push("下界 " + String(option.decision.lower));
+        if (option.decision.upper !== undefined) parts.push("上界 " + String(option.decision.upper));
+      } else {
+        parts.push("替换值 " + String(option.decision.replacement));
+      }
+      lines.push("      ↳ 将记录的用户决定：" + parts.join("，"));
+    }
   });
   lines.push("  " + (request.options.length + 1) + ". 其他（自行输入）");
   lines.push("");

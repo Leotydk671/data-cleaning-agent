@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from .errors import fail
+from .export import export_dataset as write_export
+from .patch import PATCH_FILE, read_patch_bytes
 from .session import AgentSession, HostApprovalBroker
 from .table import table_hash
 from .util import atomic_write_bytes, file_lock, read_json, safe_join, sha256_bytes, sha256_json
@@ -64,7 +67,7 @@ class HostControl:
             or complete.get("preview_hash") != proposal["preview_hash"]
         ):
             fail("preview_incomplete", "preview marker does not match the proposal", proposal_id=proposal_id)
-        names = {"data.parquet", "diff.parquet", "summary.json"}
+        names = {"data.parquet", "diff.parquet", "summary.json", PATCH_FILE}
         artifacts = complete.get("artifacts")
         if not isinstance(artifacts, dict) or set(artifacts) != names:
             fail("preview_incomplete", "preview marker has no complete artifact hash set", proposal_id=proposal_id)
@@ -106,6 +109,19 @@ class HostControl:
                 diff_rows = pq.read_table(pa.BufferReader(payload)).to_pylist()
                 if sha256_json(diff_rows) != proposal["preview_diff_sha256"]:
                     fail("preview_incomplete", "preview diff does not match the approved diff content", proposal_id=proposal_id)
+            elif name == PATCH_FILE:
+                artifact = read_patch_bytes(payload)
+                if artifact.sha256 != proposal.get("patch_sha256"):
+                    fail("preview_incomplete", "preview patch does not match the approved patch hash", proposal_id=proposal_id)
+                header = artifact.header
+                if (
+                    header.get("base_version") != proposal["base_version"]
+                    or header.get("plan_hash") != proposal["plan_hash"]
+                    or header.get("result_data_sha256") != proposal["preview_data_sha256"]
+                ):
+                    fail("preview_incomplete", "preview patch is not bound to this proposal", proposal_id=proposal_id)
+                if artifact.cell_count != proposal.get("patch_cell_count"):
+                    fail("preview_incomplete", "preview patch cell count differs from the proposal", proposal_id=proposal_id)
             verified[name] = actual
         if summary_payload is None:
             fail("preview_incomplete", "preview summary was not loaded", proposal_id=proposal_id)
@@ -227,6 +243,33 @@ class HostControl:
         if preview.proposal["needs_approval"]:
             fail("approval_required", "proposal requires human approval; use the approve command", proposal_id=proposal_id)
         return session.commit_plan(proposal_id)
+
+    def patch_summary(self, version: str | None = None) -> dict[str, Any]:
+        artifact = self.workspace.patch(version)
+        header = artifact.header
+        return {
+            "ok": True,
+            "version": version or self.workspace.current_head(),
+            "sha256": artifact.sha256,
+            "cell_count": artifact.cell_count,
+            "schema_version": header.get("patch_schema_version"),
+            "canon_version": header.get("canon_version"),
+            "base_version": header.get("base_version"),
+            "plan_hash": header.get("plan_hash"),
+            "result_data_sha256": header.get("result_data_sha256"),
+            "steps": header.get("steps"),
+        }
+
+    def export_dataset(
+        self,
+        output: str | Path,
+        *,
+        report: str | Path | None = None,
+        waivers: list[str] | None = None,
+        waiver_reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Write a transport export after the host-side gate. Never a model tool."""
+        return write_export(self.workspace, output, report=report, waivers=waivers, waiver_reason=waiver_reason)
 
     def revert(self, target_version: str, reason: str = "user requested", actor: str = "user") -> dict[str, Any]:
         if actor == "agent":

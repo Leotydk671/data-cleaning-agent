@@ -43,6 +43,7 @@ _FLAG_MESSAGES = {
     "date_values_unparsed": "部分日期无法按声明格式解析，转换可能留下空值或错误值。",
     "date_coverage_incomplete": "日期格式证据没有覆盖所有非空值。",
     "category_unmapped": "部分类别没有显式映射，处理方式可能不符合预期。",
+    "outlier_candidate_overwrite": "该步骤覆盖了统计离群候选格；候选不等于异常，写入值是由用户选择的结构化决定授权的。",
 }
 
 
@@ -70,7 +71,22 @@ def _commitment_for_step(step: Mapping[str, Any]) -> str | None:
     if not isinstance(op, str) or op not in OPS:
         return None
     params = step.get("params") if isinstance(step.get("params"), Mapping) else {}
+    if op == "drop_near_duplicates":
+        factor = _string(params.get("factor", ""), 40)
+        return f"删除按 {factor} 倍缩放的近重复行：保留每组中先出现的那一行，不修改任何单元格的数值"
+    if op == "drop_duplicates":
+        keys = params.get("keys") if isinstance(params.get("keys"), list) else []
+        shown = "、".join(_string(item, 40) for item in keys[:4])
+        if len(keys) > 4:
+            shown += f" 等 {len(keys)} 列"
+        keep = "第一条" if params.get("keep", "first") == "first" else "最后一条"
+        return f"按 {shown or '全部列'} 判重：保留每组{keep}，删除其余行；原表本来就存在的重复行也会被删除"
     column = params.get("column")
+    columns = params.get("columns")
+    if isinstance(columns, list) and columns:
+        column = "、".join(str(item) for item in columns[:3])
+        if len(columns) > 3:
+            column += f" 等 {len(columns)} 列"
     if not isinstance(column, str) or not column:
         return None
     if op == "normalize_text":
@@ -81,6 +97,42 @@ def _commitment_for_step(step: Mapping[str, Any]) -> str | None:
         return f"{column}：" + "；".join(notes)
     if not OPS[op].semantic:
         return None
+    if op == "extract_number":
+        on_unparsed = params.get("on_unparsed", "keep")
+        text = f"{column}：只保留单元格里的数字，其余文字丢弃"
+        if on_unparsed == "null":
+            text += "；抽不出数字的置空"
+        elif on_unparsed == "error":
+            text += "；抽不出数字的将报错"
+        else:
+            text += "；抽不出数字的保持原样"
+        return text
+    if op == "impute_knn":
+        features = params.get("feature_columns") if isinstance(params.get("feature_columns"), list) else []
+        shown = "、".join(_string(item, 40) for item in features[:4])
+        if len(features) > 4:
+            shown += f" 等 {len(features)} 列"
+        k = params.get("n_neighbors", 5)
+        text = f"{column}：用 KNN（k={_string(k, 4)}，特征列 {shown or '无'}）填补空单元格"
+        text += "；填入值由其他行的相似度估算，不是观测值"
+        if params.get("standardize", "none") == "none":
+            text += "；未做量纲标准化"
+        else:
+            text += "；按 donor 行做 z-score 标准化"
+        text += "；拟合使用全表所有行"
+        return text
+    if op == "impute":
+        method = params.get("method")
+        if method == "median":
+            text = f"{column}：用该列中位数填补空单元格"
+        elif method == "mode":
+            text = f"{column}：用该列众数填补空单元格"
+        else:
+            text = f"{column}：用 {_string(params.get('value'), 60)} 填补空单元格"
+        text += "；补上的值不是原始值"
+        if params.get("on_all_missing", "error") == "keep":
+            text += "；整列为空时跳过"
+        return text
     if op == "map_categories":
         mapping = params.get("mapping") if isinstance(params.get("mapping"), Mapping) else {}
         pairs = [f"{key}→{value}" for key, value in mapping.items()]
@@ -139,7 +191,52 @@ def semantic_commitments(proposal: Mapping[str, Any]) -> list[str]:
         text = _commitment_for_step(step)
         if text:
             commitments.append(text)
+    commitments.extend(_backtest_notes(proposal))
     return commitments
+
+
+def _backtest_notes(proposal: Mapping[str, Any]) -> list[str]:
+    """Describe every KNN hold-out back-test without changing any gate."""
+    details_by_step = proposal.get("step_details")
+    if not isinstance(details_by_step, Mapping):
+        return []
+    notes: list[str] = []
+    saw_backtest = False
+    for details in details_by_step.values():
+        if not isinstance(details, Mapping):
+            continue
+        holdout = details.get("holdout")
+        if not isinstance(holdout, Mapping):
+            continue
+        saw_backtest = True
+        column = _string(details.get("column"), 60)
+        scale = details.get("output_scale")
+        if isinstance(scale, int) and not isinstance(scale, bool):
+            notes.append(f"{column} 的估算值按该列原有的 {scale} 位小数写回，多出的位数四舍五入")
+        knn_stats = details.get("knn") if isinstance(details.get("knn"), Mapping) else {}
+        unfilled = int(knn_stats.get("unfilled_no_overlap_count", 0) or 0) + int(knn_stats.get("unfilled_insufficient_donors_count", 0) or 0)
+        if unfilled:
+            notes.append(f"有 {unfilled} 个空格因为缺少可比较的邻居而没有填补，仍然保持缺失")
+        skipped = holdout.get("skipped")
+        if skipped:
+            notes.append(f"留出回测（{column}）：未能进行，原因 {_string(skipped, 120)}")
+            continue
+        knn_mae = holdout.get("knn_mae")
+        median_mae = holdout.get("median_mae")
+        improvement = holdout.get("relative_improvement")
+        if not isinstance(knn_mae, (int, float)) or not isinstance(median_mae, (int, float)):
+            continue
+        text = (
+            f"留出回测（{column}）：随机留出 {int(holdout.get('holdout_count', 0))} 个已观测格并重新填补，"
+            f"KNN 平均绝对误差 {knn_mae:.4g}，中位数基线 {median_mae:.4g}"
+        )
+        if isinstance(improvement, (int, float)):
+            direction = "好" if improvement > 0 else "差"
+            text += f"（KNN 比基线{direction} {abs(improvement) * 100:.1f}%）"
+        notes.append(text)
+    if saw_backtest:
+        notes.append("留出回测是随机抽取的估计；如果缺失不是随机发生的，真实误差会更大")
+    return notes
 
 
 def _typed(value: Any) -> dict[str, Any]:
@@ -185,6 +282,8 @@ def _step_summary(step: Mapping[str, Any]) -> str:
         return "写入指定值"
     if op == "drop_duplicates":
         return "按指定键去重"
+    if op == "drop_near_duplicates":
+        return f"删除 {_string(params.get('factor'), 32)} 倍缩放的近重复行"
     if op == "drop_rows":
         return "删除匹配行"
     if op == "drop_column":

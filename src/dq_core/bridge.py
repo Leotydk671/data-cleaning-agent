@@ -33,7 +33,9 @@ RUN_ID_PATTERN = re.compile(r"^run_[A-Za-z0-9_\-]{1,64}$")
 REQUEST_KEYS = {"bridge_version", "request_id", "kind", "run_id", "timeout_ms", "trace_id", "payload"}
 APPROVAL_KEYS = {"proposal_id", "approver", "expected_preview_hash", "expected_proposal_summary_sha256"}
 EXPORT_KEYS = {"proposal_id", "expected_preview_hash"}
+EXPORT_DATASET_KEYS = {"output", "report", "waivers", "waiver_reason"}
 REVERT_KEYS = {"target_version", "reason", "actor"}
+USER_DECISION_KEYS = {"question_id", "question", "answer_text", "option_index", "option_label", "option_effect", "column", "kind", "lower", "upper", "replacement", "source"}
 
 
 def _exact_keys(value: dict[str, Any], allowed: set[str], where: str) -> None:
@@ -52,7 +54,7 @@ def validate_bridge_request(payload: Any) -> dict[str, Any]:
     if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
         fail("invalid_request_id", "request_id is invalid")
     kind = payload.get("kind")
-    if kind not in {"tool", "host_approve_commit", "host_export_preview_diff", "host_revert", "host_status"}:
+    if kind not in {"tool", "host_approve_commit", "host_export_preview_diff", "host_export_dataset", "host_revert", "host_status", "host_record_user_decision"}:
         fail("invalid_kind", "kind must be tool or a host action", kind=str(kind)[:40])
     run_id = payload.get("run_id")
     if not isinstance(run_id, str) or not RUN_ID_PATTERN.match(run_id):
@@ -75,6 +77,11 @@ def dispatch(request: dict[str, Any], workspace: Workspace, mode: str, allow_hos
     if not allow_host_actions:
         fail("host_action_not_allowed", "this process was not started for host actions")
     control = HostControl(workspace)
+    if request["kind"] == "host_record_user_decision":
+        args = request["payload"]
+        _exact_keys(args, USER_DECISION_KEYS, "user decision payload")
+        session = AgentSession(workspace, autonomy=mode, run_id=request["run_id"])
+        return session.record_user_decision(args)
     if request["kind"] == "host_status":
         _exact_keys(request["payload"], set(), "status payload")
         return control.status()
@@ -89,6 +96,27 @@ def dispatch(request: dict[str, Any], workspace: Workspace, mode: str, allow_hos
             fail("invalid_preview_export", "expected_preview_hash must be a string")
         session = AgentSession(workspace, autonomy=mode, run_id=request["run_id"])
         return control.export_preview_diff(session, proposal_id, expected)
+    if request["kind"] == "host_export_dataset":
+        args = request["payload"]
+        _exact_keys(args, EXPORT_DATASET_KEYS, "dataset export payload")
+        output = args.get("output")
+        report = args.get("report")
+        waivers = args.get("waivers", [])
+        waiver_reason = args.get("waiver_reason")
+        if not isinstance(output, str) or not output or len(output) > 4096:
+            fail("invalid_export", "output must be a non-empty string of at most 4096 characters")
+        if report is not None and (not isinstance(report, str) or not report or len(report) > 4096):
+            fail("invalid_export", "report must be a non-empty string or null")
+        if not isinstance(waivers, list) or len(waivers) > 20 or any(not isinstance(item, str) or len(item) > 200 for item in waivers):
+            fail("invalid_export", "waivers must be a list of at most 20 short strings")
+        if waiver_reason is not None and (not isinstance(waiver_reason, str) or len(waiver_reason) > 500):
+            fail("invalid_export", "waiver_reason must be a string of at most 500 characters or null")
+        return control.export_dataset(
+            output,
+            report=report,
+            waivers=waivers,
+            waiver_reason=waiver_reason,
+        )
     if request["kind"] == "host_revert":
         args = request["payload"]
         _exact_keys(args, REVERT_KEYS, "revert payload")

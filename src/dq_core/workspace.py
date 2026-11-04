@@ -12,6 +12,7 @@ import pyarrow.parquet as pq
 
 from .contracts import ENGINE_VERSION, OPSET_VERSION, PROTOCOL_VERSION, VERSION_ID
 from .errors import fail
+from .patch import PATCH_FILE, PatchArtifact, read_patch, write_patch
 from .table import DataState, diff_frames, from_csv, read_parquet, table_hash, write_parquet
 from .util import atomic_write_json, atomic_write_bytes, file_lock, new_id, read_json, safe_join, sha256_file, sha256_json, utc_now_iso
 
@@ -33,7 +34,7 @@ class Workspace:
         self.lock_path = safe_join(self.root, ".state/store.lock")
 
     @classmethod
-    def create(cls, root: Path, source_csv: Path, dataset_id: str | None = None) -> "Workspace":
+    def create(cls, root: Path, source_csv: Path, dataset_id: str | None = None, protected_columns: list[str] | None = None) -> "Workspace":
         root = Path(root).resolve()
         source_csv = Path(source_csv).resolve()
         if root.exists() and any(root.iterdir()):
@@ -59,8 +60,15 @@ class Workspace:
             input_sha256=source_hash,
         )
         dataset_id = dataset_id or f"ds_{source_hash[:12]}"
+        protected = []
+        for name in (protected_columns or []):
+            if not isinstance(name, str) or not name or len(name) > 128:
+                fail("invalid_protected_column", "protected column names must be non-empty strings")
+            if name not in protected:
+                protected.append(name)
         meta = {
             "dataset_id": dataset_id,
+            "protected_columns": protected,
             "format": "csv",
             "source_sha256": source_hash,
             "base_version": base_manifest["version_id"],
@@ -93,6 +101,12 @@ class Workspace:
 
     def dataset_id(self) -> str:
         return str(self.meta()["dataset_id"])
+
+    def protected_columns(self) -> list[str]:
+        value = self.meta().get("protected_columns")
+        if not isinstance(value, list):
+            return []
+        return [str(item) for item in value]
 
     def input_path(self) -> Path:
         return safe_join(self.root, "input/source.csv")
@@ -159,6 +173,27 @@ class Workspace:
                 if not self.is_ancestor(target, head):
                     fail("event_log_inconsistent", "HEAD_MOVED target is not an ancestor of the current HEAD", seq=index)
                 head = target
+            elif event == "VERIFY":
+                if head is None:
+                    fail("event_log_inconsistent", "VERIFY appears before INIT")
+                target = record.get("version")
+                target_manifest = self.validate_version(target)
+                if not isinstance(record.get("data_sha256"), str) or len(record["data_sha256"]) != 64:
+                    fail("event_log_inconsistent", "VERIFY has an invalid data hash", seq=index)
+                if record["data_sha256"] != target_manifest.get("data_sha256"):
+                    fail("event_log_inconsistent", "VERIFY data hash does not match the target version", seq=index)
+                if not isinstance(record.get("assertions_sha256"), str) or len(record["assertions_sha256"]) != 64:
+                    fail("event_log_inconsistent", "VERIFY has an invalid assertion hash", seq=index)
+                if not isinstance(record.get("assertion_count"), int) or isinstance(record.get("assertion_count"), bool) or record["assertion_count"] < 1:
+                    fail("event_log_inconsistent", "VERIFY has an invalid assertion count", seq=index)
+                if not isinstance(record.get("failed_count"), int) or isinstance(record.get("failed_count"), bool) or record["failed_count"] < 0:
+                    fail("event_log_inconsistent", "VERIFY has an invalid failed count", seq=index)
+                if not isinstance(record.get("ok"), bool):
+                    fail("event_log_inconsistent", "VERIFY has an invalid result", seq=index)
+                if record["failed_count"] > record["assertion_count"]:
+                    fail("event_log_inconsistent", "VERIFY failed_count exceeds assertion_count", seq=index)
+                if record["ok"] != (record["failed_count"] == 0):
+                    fail("event_log_inconsistent", "VERIFY result disagrees with failed_count", seq=index)
             else:
                 fail("event_log_inconsistent", "unknown event type", seq=index, event=str(event))
         return head
@@ -181,7 +216,15 @@ class Workspace:
         entries = self.events()
         if not entries:
             fail("missing_head", "workspace has no HEAD event")
-        version = entries[-1].get("to") or entries[-1].get("version")
+        version = None
+        for record in reversed(entries):
+            event = record.get("event")
+            if event == "INIT":
+                version = record.get("version")
+                break
+            if event in {"COMMIT", "HEAD_MOVED"}:
+                version = record.get("to")
+                break
         if not isinstance(version, str) or not VERSION_ID.match(version):
             fail("invalid_head", "HEAD event does not contain a valid version")
         self.validate_version(version)
@@ -190,6 +233,37 @@ class Workspace:
     def append_event(self, event: dict[str, Any]) -> dict[str, Any]:
         with file_lock(self.lock_path):
             return self._append_event_unlocked(event)
+
+    def append_verify_record(
+        self,
+        version: str,
+        data_sha256: str,
+        assertions_sha256: str,
+        assertion_count: int,
+        ok: bool,
+        failed_count: int,
+        run_id: str | None = None,
+    ) -> dict[str, Any]:
+        record = {
+            "event": "VERIFY",
+            "version": version,
+            "data_sha256": data_sha256,
+            "assertions_sha256": assertions_sha256,
+            "assertion_count": assertion_count,
+            "ok": ok,
+            "failed_count": failed_count,
+            "actor": "human" if run_id is None else "agent",
+        }
+        if run_id is not None:
+            record["run_id"] = run_id
+        return self.append_event(record)
+
+    def verify_records(self, version: str) -> list[dict[str, Any]]:
+        return [
+            record
+            for record in self.events()
+            if record.get("event") == "VERIFY" and record.get("version") == version
+        ]
 
     def _append_event_unlocked(self, event: dict[str, Any]) -> dict[str, Any]:
         entries = self.events()
@@ -229,6 +303,32 @@ class Workspace:
             fail("corrupt_version", "data file hash mismatch", version=version)
         if diff_path.exists() and sha256_file(diff_path) != complete.get("diff_file_sha256"):
             fail("corrupt_version", "diff file hash mismatch", version=version)
+        patch_meta = manifest.get("patch")
+        patch_path = directory / PATCH_FILE
+        if patch_meta is not None:
+            if not isinstance(patch_meta, dict) or not isinstance(patch_meta.get("sha256"), str):
+                fail("corrupt_version", "manifest patch block is invalid", version=version)
+            if not patch_path.is_file():
+                fail("incomplete_version", "version is missing patch.parquet", version=version)
+            if sha256_file(patch_path) != complete.get("patch_file_sha256"):
+                fail("corrupt_version", "patch file hash mismatch", version=version)
+            try:
+                patch_file_meta = pq.read_metadata(patch_path)
+            except (OSError, pa.ArrowException, ValueError) as error:
+                fail("corrupt_version", "patch file cannot be read", version=version, error=str(error)[:200])
+            metadata = patch_file_meta.metadata or {}
+            recorded = metadata.get(b"dq_patch_sha256")
+            if recorded != patch_meta["sha256"].encode("ascii"):
+                fail("corrupt_version", "patch logical hash metadata mismatch", version=version)
+            raw_header = metadata.get(b"dq_patch_header")
+            if not raw_header:
+                fail("corrupt_version", "patch header metadata is missing", version=version)
+            try:
+                header = json.loads(raw_header.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                fail("corrupt_version", "patch header metadata is not valid JSON", version=version)
+            if header.get("cell_count") != patch_file_meta.num_rows:
+                fail("corrupt_version", "patch cell count differs from the file", version=version)
         if manifest.get("data_sha256") != complete.get("data_sha256"):
             fail("corrupt_version", "manifest data hash mismatch", version=version)
         return manifest
@@ -244,6 +344,19 @@ class Workspace:
             fail("corrupt_version", "loaded table hash differs from manifest", version=version)
         return DataState(frame=frame, schema=dict(manifest["schema"]))
 
+    def patch(self, version: str | None = None) -> PatchArtifact:
+        version = version or self.current_head()
+        manifest = self.validate_version(version)
+        patch_meta = manifest.get("patch")
+        if not isinstance(patch_meta, dict) or not isinstance(patch_meta.get("sha256"), str):
+            fail("patch_missing", "this version has no patch artifact", version=version)
+        artifact = read_patch(self.version_dir(version) / PATCH_FILE)
+        if artifact.sha256 != patch_meta["sha256"]:
+            fail("patch_hash_mismatch", "patch logical hash differs from the manifest", version=version)
+        if artifact.cell_count != patch_meta.get("cell_count"):
+            fail("patch_hash_mismatch", "patch cell count differs from the manifest", version=version)
+        return artifact
+
     def _version_id(self, parent_version: str | None, parent_manifest_hash: str | None, input_sha256: str, plan_hash: str, data_sha256: str, kind: str) -> str:
         payload = {
             "kind": kind,
@@ -258,7 +371,7 @@ class Workspace:
         }
         return "v_" + sha256_json(payload)[:24]
 
-    def write_version(self, state: DataState, kind: str, parent_version: str | None, plan_hash: str, diff_table: pa.Table, input_sha256: str, expected_head: str | None = None) -> dict[str, Any]:
+    def write_version(self, state: DataState, kind: str, parent_version: str | None, plan_hash: str, diff_table: pa.Table, input_sha256: str, expected_head: str | None = None, patch_artifact: PatchArtifact | None = None) -> dict[str, Any]:
         data_sha256 = table_hash(state.frame)
         parent_manifest_hash = None
         if parent_version is not None:
@@ -294,6 +407,8 @@ class Workspace:
             directory = self.version_dir(version)
             if directory.exists():
                 manifest = self.validate_version(version)
+                if patch_artifact is not None and not manifest.get("patch"):
+                    fail("version_patch_conflict", "an existing version has no patch artifact", version=version)
                 ensure_commit_event(manifest)
                 return manifest
             if self.meta_path.exists():
@@ -307,8 +422,11 @@ class Workspace:
             diff_path = temp_dir / "diff.parquet"
             manifest_path = temp_dir / "manifest.json"
             complete_path = temp_dir / "complete.json"
+            patch_path = temp_dir / PATCH_FILE
             write_parquet(state.frame, data_path)
             pq.write_table(diff_table, diff_path, compression="zstd")
+            if patch_artifact is not None:
+                write_patch(patch_path, patch_artifact)
             manifest = {
                 "protocol_version": PROTOCOL_VERSION,
                 "engine_version": ENGINE_VERSION,
@@ -326,6 +444,14 @@ class Workspace:
                 "schema": state.schema,
                 "created_at": utc_now_iso(),
             }
+            if patch_artifact is not None:
+                manifest["patch"] = {
+                    "schema_version": patch_artifact.header["patch_schema_version"],
+                    "canon_version": patch_artifact.header["canon_version"],
+                    "sha256": patch_artifact.sha256,
+                    "cell_count": patch_artifact.cell_count,
+                    "steps": patch_artifact.header["steps"],
+                }
             atomic_write_json(manifest_path, manifest)
             complete = {
                 "version_id": version,
@@ -335,6 +461,8 @@ class Workspace:
                 "manifest_sha256": sha256_file(manifest_path),
                 "completed_at": utc_now_iso(),
             }
+            if patch_artifact is not None:
+                complete["patch_file_sha256"] = sha256_file(patch_path)
             atomic_write_json(complete_path, complete)
             try:
                 os.replace(temp_dir, directory)
@@ -349,8 +477,8 @@ class Workspace:
             ensure_commit_event(manifest)
             return manifest
 
-    def write_commit(self, state: DataState, parent_version: str, plan_hash: str, diff_table: pa.Table, input_sha256: str, expected_head: str | None = None) -> dict[str, Any]:
-        return self.write_version(state, "commit", parent_version, plan_hash, diff_table, input_sha256, expected_head=expected_head or parent_version)
+    def write_commit(self, state: DataState, parent_version: str, plan_hash: str, diff_table: pa.Table, input_sha256: str, expected_head: str | None = None, patch_artifact: PatchArtifact | None = None) -> dict[str, Any]:
+        return self.write_version(state, "commit", parent_version, plan_hash, diff_table, input_sha256, expected_head=expected_head or parent_version, patch_artifact=patch_artifact)
 
     def revert(self, target_version: str, reason: str, actor: str) -> dict[str, Any]:
         self.validate_version(target_version)

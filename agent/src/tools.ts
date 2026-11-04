@@ -38,9 +38,13 @@ export const PLAN_OPS = [
   "set_cell",
   "handle_outliers",
   "drop_duplicates",
+  "drop_near_duplicates",
   "drop_rows",
   "drop_column",
   "add_flag",
+  "extract_number",
+  "impute",
+  "impute_knn",
 ] as const;
 
 export const OP_PARAM_KEYS: Record<string, string[]> = {
@@ -52,11 +56,15 @@ export const OP_PARAM_KEYS: Record<string, string[]> = {
   convert_unit: ["column", "factor", "offset", "output_scale"],
   handle_outliers: ["column", "method", "threshold", "action"],
   drop_duplicates: ["keys", "keep"],
+  drop_near_duplicates: ["factor"],
   drop_rows: [],
   drop_column: ["column"],
   fill_constant: ["column", "value"],
   set_cell: ["column", "value"],
   add_flag: ["name", "conditions", "mode"],
+  extract_number: ["columns", "pattern", "on_unparsed"],
+  impute: ["columns", "method", "value", "fit_scope", "on_all_missing"],
+  impute_knn: ["column", "feature_columns", "n_neighbors", "standardize", "min_overlap", "fit_scope", "on_unfilled"],
 };
 
 const OP_HELP = `Per-op params (unknown keys are rejected):
@@ -70,9 +78,15 @@ const OP_HELP = `Per-op params (unknown keys are rejected):
 - fill_constant {column, value}
 - set_cell {column, value}
 - drop_duplicates {keys: [column], keep?: first|last}
+- drop_near_duplicates {factor: "40"}  // delete rows whose numeric values are a consistent multiple of a surviving row
 - drop_rows {}
 - drop_column {column}
-- add_flag {name, conditions, mode?}`;
+- add_flag {name, conditions, mode?}
+- extract_number {columns: [column], pattern?, on_unparsed?: keep|null|error}
+- impute {columns: [column], method: median|mode|constant, value?, fit_scope?: all, on_all_missing?: error|keep}
+- impute_knn {column, feature_columns: [column], n_neighbors?: 1..50, standardize: none|zscore, min_overlap?: int, fit_scope?: all, on_unfilled?: skip|error}
+    Fill one column's missing cells from other rows' similarity. feature_columns must NOT include the target column.
+    standardize is required: use none to match a plain baseline, zscore when feature scales differ.`;
 
 const ColumnName = Type.String({
   minLength: 1,
@@ -81,6 +95,14 @@ const ColumnName = Type.String({
 });
 
 const OpName = Type.Union(PLAN_OPS.map((op) => Type.Literal(op)));
+
+const UserDecision = Type.Object({
+  column: ColumnName,
+  kind: Type.Union([Type.Literal("domain_bound"), Type.Literal("approve_modify")]),
+  lower: Type.Optional(Type.Number()),
+  upper: Type.Optional(Type.Number()),
+  replacement: Type.Optional(Type.Union([Type.String(), Type.Number(), Type.Boolean(), Type.Null()])),
+}, { additionalProperties: false });
 
 const Params = Type.Object(
   {
@@ -107,6 +129,16 @@ const Params = Type.Object(
     action: Type.Optional(Type.String({ minLength: 1 })),
     value: Type.Optional(Type.Union([Type.String(), Type.Number(), Type.Boolean(), Type.Null()])),
     keys: Type.Optional(Type.Array(ColumnName, { minItems: 1, maxItems: 20 })),
+    columns: Type.Optional(Type.Array(ColumnName, { minItems: 1, maxItems: 50 })),
+    pattern: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+    on_unparsed: Type.Optional(Type.Union([Type.Literal("keep"), Type.Literal("null"), Type.Literal("error")])),
+    fit_scope: Type.Optional(Type.Literal("all")),
+    on_all_missing: Type.Optional(Type.Union([Type.Literal("error"), Type.Literal("keep")])),
+    feature_columns: Type.Optional(Type.Array(ColumnName, { minItems: 1, maxItems: 50 })),
+    n_neighbors: Type.Optional(Type.Integer({ minimum: 1, maximum: 50 })),
+    standardize: Type.Optional(Type.Union([Type.Literal("none"), Type.Literal("zscore")])),
+    min_overlap: Type.Optional(Type.Integer({ minimum: 1, maximum: 50 })),
+    on_unfilled: Type.Optional(Type.Union([Type.Literal("skip"), Type.Literal("error")])),
     keep: Type.Optional(Type.Union([Type.Literal("first"), Type.Literal("last")])),
     name: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
     conditions: Type.Optional(Type.Array(Type.Object({
@@ -267,10 +299,15 @@ export function buildDqTools(backend: DqToolBackend) {
       name: "detect",
       label: "Detect",
       description:
-        "Report problems that deterministic rules can prove on the current version: nulls, empty strings, duplicates, " +
-        "mixed types, out-of-range dates. Takes no arguments. These are facts, not recommendations.",
-      promptSnippet: "detect — report problems that deterministic rules can prove.",
-      parameters: Type.Object({}, { additionalProperties: false }),
+        "Report problems that deterministic rules can prove on the current version: nulls, empty strings, exact duplicate rows, " +
+        "rows that are a consistent multiple of another row (scaled copies), mixed types, out-of-range dates, and " +
+        "MAD modified-z outlier candidates. These are facts and statistical flags, not recommendations or domain bounds. " +
+        "`k` is optional and defaults to 3.5; only set it when the user explicitly asks for a different value. " +
+        "This is a bounded detector pass, not a clean-data certificate: no issue means no covered rule matched, not that the table is clean.",
+      promptSnippet: "detect — report deterministic problems and statistical outlier candidates.",
+      parameters: Type.Object({
+        k: Type.Optional(Type.Number({ minimum: 3, maximum: 10, description: "Only set when the user asked for a specific MAD threshold." })),
+      }, { additionalProperties: false }),
       execute: forward(backend, "detect"),
     },
     {
@@ -295,7 +332,8 @@ export function buildDqTools(backend: DqToolBackend) {
         "Assert facts about a version without changing anything. At least one assertion is required; " +
         "only these kinds are supported: `row_count_leq` ({kind,value}), and `unique` / `no_nulls` / " +
         "`columns_exist` ({kind,columns}). Anything else is rejected. Use it to confirm that a committed " +
-        "change actually did what you claimed.",
+        "change actually did what you claimed. `ok: true` means only that the listed assertions passed; " +
+        "it does not establish data quality.",
       promptSnippet: "verify — assert facts about a version.",
       parameters: Type.Object({
         assertions: Type.Array(VerifyAssertion, { minItems: 1, maxItems: 100 }),
@@ -340,6 +378,7 @@ export function buildDqTools(backend: DqToolBackend) {
             effect: Type.String({ minLength: 1, maxLength: 240 }),
             recommended: Type.Optional(Type.Boolean()),
             writes: Type.Optional(Type.Boolean()),
+            decision: Type.Optional(UserDecision),
           }, { additionalProperties: false }),
           { minItems: 2, maxItems: 4 },
         ),
