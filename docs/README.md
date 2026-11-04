@@ -11,7 +11,7 @@
 - `architecture/02-four-decisions-adversarial-review.md`：对四项已拍板决定的对抗分析：失败剧本、早期信号、缓解办法、跨决定矛盾和术语表。由 Opus 起草，Codex 按表格清洗场景整理。
 - `architecture/03-must-not-happen.md`：Agent 侧 fail-closed 安全不变量、临时数据视图、Plan v0 最小字段和首个 sprint 验收测试。
 - `architecture/04-agent-side-p0-gates.md`：Agent 侧 P0 封口：工具清单、预览后审批、服务端风险与证据、累计影响、内容注入、路径与版本边界。
-- `architecture/05-p0-implementation-status.md`：P0 安全内核、Pi 桥与最薄 CLI 的实现对照、Python 106 / Node 59 项测试证据、已封口出口、残余风险和对外表述边界。读实现前先读这一页。
+- `architecture/05-p0-implementation-status.md`：P0 安全内核、Pi 桥与最薄 CLI 的实现对照、Python 257 passed / 1 skipped、Node 85 项测试证据、已封口出口、残余风险和对外表述边界。读实现前先读这一页。
 - `architecture/06-node-and-runtime-layout.md`：Node 放项目内/用户级/系统级的差别、npm 缓存重定向、Agent 可见范围、未来桌面端打包影响。
 - `architecture/07-repository-and-release-layout.md`：代码仓库/私有数据仓库、`data.lock.json`、四个发布 profile、PyInstaller onedir、CI/PR 拒绝规则。
 - `architecture/08-clarification-requests.md`：结构化澄清请求：`[主动澄清]/[阻塞澄清]/[审批]/[确认]` 四类标签、问题字段、保守回退、`why/risk/note`、JSONL 与 `decisions.md`、防滥用规则。
@@ -29,7 +29,7 @@
 - `operations/model-config.md`：88API / xteristic 与 Pi 的模型/provider 配置、密钥放在哪里、如何验证配置解析，以及“配置解析、真实调用、方案 A 验收”三者的边界。
 - `operations/team-workflow.md`：四人代码协作、branch protection 的大白话、oracle 归属和最小数据交接流程。
 - `operations/collaborator-git-guide.md`：给合作者的防误操作手册：日常分支/PR、审阅、禁用命令、冲突处理、数据红线，以及可直接交给 AI 助手的提示词。
-- `operations/open-decisions.md`：用户明确要求暂缓的三项决策（评测与分数可见性、任务定义、`_rid`/`_split`/噪声日志），以及重新评估的触发条件。
+- `operations/decisions.md`：**决策台账**。已拍板的决定一句话一条，带日期、生效位置和代价；拍板先入账，再改被引用的文档。`operations/open-decisions.md`：未决的三项（评测与分数可见性、任务定义、`_rid`/`_split`/噪声日志），以及重新评估的触发条件。
 - `research/consultation-01-synthesis.md`：外部审阅后的综合判断、必须修改项和待拍板事项。
 - `research/consultation-02-claude.md`：对外部模型阅读现有架构稿后的具体挑错记录。
 - `concepts/01-glossary-draft.md`：工程与实验名词的完整解释表，关键定义已校正。

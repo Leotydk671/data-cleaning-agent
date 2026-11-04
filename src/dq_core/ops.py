@@ -8,11 +8,16 @@ from dataclasses import dataclass
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 
+from . import knn as knn_core
+from .cell_text import classify_numeric_text, is_sentinel
 from .contracts import OPS
 from .dates import analyze_date_format
 from .errors import fail
+from .near_duplicate import RATIO_RTOL, detect_near_duplicates
+from .patch import PatchArtifact, PatchCapture, apply_step_patch
 from .table import DataState, canonical_cell, diff_frames
 from .util import sha256_json
 
@@ -237,7 +242,7 @@ def standardize_missing(frame: pd.DataFrame, schema: dict[str, str], params: dic
     def replace(value: Any) -> Any:
         if value is None or pd.isna(value):
             return value
-        return replacement if str(value) in sentinels else value
+        return replacement if str(value).strip() in sentinels else value
 
     frame.loc[mask, column] = frame.loc[mask, column].map(replace)
     if schema.get(column) == "string" and replacement is None:
@@ -267,6 +272,284 @@ def normalize_text(frame: pd.DataFrame, schema: dict[str, str], params: dict[str
 
     frame.loc[mask, column] = frame.loc[mask, column].map(normalize)
     schema[column] = "string"
+
+
+NUMBER_IN_TEXT = re.compile(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
+
+
+def _is_missing_cell(value: Any) -> bool:
+    if value is None or value is pd.NA:
+        return True
+    return isinstance(value, float) and pd.isna(value)
+
+
+def _number_text(value: float) -> str:
+    """Shortest exact decimal text for a parsed number."""
+    return format(decimal.Decimal(str(value)).normalize(), "f")
+
+
+def extract_number(frame: pd.DataFrame, schema: dict[str, str], params: dict[str, Any], mask: pd.Series) -> None:
+    """Keep the number inside a text cell and drop everything around it."""
+    pattern = re.compile(params["pattern"]) if params.get("pattern") else NUMBER_IN_TEXT
+    on_unparsed = params.get("on_unparsed", "keep")
+    for column in params["columns"]:
+        _require_column(frame, column)
+
+        def one(value: Any) -> Any:
+            if _is_missing_cell(value):
+                return value
+            kind = classify_numeric_text(value)
+            if kind in {"missing", "clean", "ambiguous", "date_like"}:
+                return value
+            if kind != "extractable":
+                if on_unparsed == "null":
+                    return None
+                if on_unparsed == "error":
+                    fail("unparsable_cell", "cell does not contain a number", column=column)
+                return value
+            match = pattern.search(str(value))
+            if match is not None:
+                raw = match.group(1) if match.re.groups and match.group(1) is not None else match.group(0)
+                try:
+                    return _number_text(float(raw))
+                except ValueError:
+                    pass
+            if on_unparsed == "null":
+                return None
+            if on_unparsed == "error":
+                fail("unparsable_cell", "cell does not contain a number", column=column)
+            return value
+
+        frame.loc[mask, column] = frame.loc[mask, column].map(one)
+
+
+def _blank_text(series: pd.Series) -> pd.Series:
+    return series.map(lambda value: isinstance(value, str) and value.strip() == "")
+
+
+def _numeric_share(series: pd.Series) -> float:
+    if len(series) == 0:
+        return 1.0
+    parsed = pd.to_numeric(series, errors="coerce")
+    return float(parsed.notna().mean())
+
+
+def impute(frame: pd.DataFrame, schema: dict[str, str], params: dict[str, Any], mask: pd.Series) -> None:
+    """Fill the empty cells of a column with a reference derived from itself."""
+    method = params["method"]
+    on_all_missing = params.get("on_all_missing", "error")
+    for column in params["columns"]:
+        _require_column(frame, column)
+        series = frame[column]
+        missing = series.isna() | _blank_text(series)
+        present = series[~missing]
+        if method != "constant":
+            present = present[~present.map(is_sentinel)]
+        if len(present) == 0:
+            if on_all_missing == "keep":
+                continue
+            fail("all_missing_column", "column has no value to derive a reference from", column=column)
+        if method == "constant":
+            reference = params["value"]
+        elif method == "median":
+            if _numeric_share(present) < 0.99:
+                fail("type_mismatch", "median imputation needs a numeric column", column=column)
+            reference = _number_text(float(pd.to_numeric(present, errors="coerce").median()))
+        else:
+            counts = present.astype(str).value_counts()
+            tied = sorted(str(value) for value in counts[counts == counts.max()].index)
+            reference = tied[0]
+        target = mask & missing
+        if not bool(target.any()):
+            continue
+        frame.loc[target, column] = reference
+
+_STRICT_NUMBER = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
+
+
+def _strict_text_number(value: Any) -> float | None:
+    """Parse a cell as one number, or return None. Never guesses a prefix."""
+    if value is None or value is pd.NA:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text or is_sentinel(text) or not _STRICT_NUMBER.match(text):
+            return None
+    else:
+        try:
+            if pd.isna(value):
+                return None
+        except (TypeError, ValueError):
+            return None
+        text = str(value)
+        if not _STRICT_NUMBER.match(text):
+            return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _observed_scale(series: pd.Series) -> int:
+    scale = 0
+    for value in series.tolist():
+        if not isinstance(value, str):
+            continue
+        text = value.strip()
+        if "." not in text or "e" in text.lower():
+            continue
+        scale = max(scale, len(text.split(".", 1)[1]))
+    return min(scale, 12)
+
+
+def _render_imputed(value: float, logical: str, scale: int) -> Any:
+    """Write an imputed number back in the column's own declared representation."""
+    if logical == "string":
+        quantized = decimal.Decimal(str(value)).quantize(
+            decimal.Decimal(1).scaleb(-scale), rounding=decimal.ROUND_HALF_EVEN
+        )
+        return format(quantized, "f")
+    if logical.startswith("decimal["):
+        own_scale = int(logical[len("decimal["):-1])
+        return decimal.Decimal(str(value)).quantize(
+            decimal.Decimal(1).scaleb(-own_scale), rounding=decimal.ROUND_HALF_EVEN
+        )
+    if logical == "int64":
+        if float(value) != float(int(value)):
+            fail("knn_non_integral_result", "an integer column received a fractional estimate; cast the column to decimal first", value=float(value))
+        return int(value)
+    fail("unsupported_column_type", "impute_knn cannot write this column type", logical_type=logical)
+
+
+def impute_knn(frame: pd.DataFrame, schema: dict[str, str], params: dict[str, Any], mask: pd.Series, *, seed_text: str) -> dict[str, Any]:
+    """Fill missing cells of one column with a deterministic KNN estimate.
+
+    Only cells that are already missing can change; every other cell and every
+    other column is left untouched.
+    """
+    column = params["column"]
+    _require_column(frame, column)
+    feature_columns = list(params["feature_columns"])
+    for name in feature_columns:
+        _require_column(frame, name)
+        if name == column:
+            fail("invalid_params", "the target column cannot also be a feature column", column=column)
+
+    logical = schema.get(column, "string")
+    if logical != "string" and logical != "int64" and not logical.startswith("decimal["):
+        fail("unsupported_column_type", "impute_knn supports string, int64 or decimal targets", column=column, logical_type=logical)
+
+    n = len(frame)
+    target = np.empty(n, dtype=np.float64)
+    target_missing = 0
+    target_sentinel = 0
+    target_unparsable = 0
+    raw_target = frame[column]
+    for position, value in enumerate(raw_target.tolist()):
+        if value is None or (not isinstance(value, str) and pd.isna(value)):
+            target[position] = np.nan
+            target_missing += 1
+            continue
+        if isinstance(value, str) and value.strip() == "":
+            target[position] = np.nan
+            target_missing += 1
+            continue
+        if isinstance(value, str) and is_sentinel(value.strip()):
+            target[position] = np.nan
+            target_sentinel += 1
+            continue
+        parsed = _strict_text_number(value)
+        if parsed is None:
+            target[position] = np.nan
+            target_unparsable += 1
+            continue
+        target[position] = parsed
+
+    features = np.empty((n, len(feature_columns)), dtype=np.float64)
+    feature_sentinel = 0
+    feature_unparsable = 0
+    feature_missing = 0
+    for index, name in enumerate(feature_columns):
+        for position, value in enumerate(frame[name].tolist()):
+            if value is None or (not isinstance(value, str) and pd.isna(value)):
+                features[position, index] = np.nan
+                feature_missing += 1
+                continue
+            if isinstance(value, str) and value.strip() == "":
+                features[position, index] = np.nan
+                feature_missing += 1
+                continue
+            if isinstance(value, str) and is_sentinel(value.strip()):
+                features[position, index] = np.nan
+                feature_sentinel += 1
+                continue
+            parsed = _strict_text_number(value)
+            if parsed is None:
+                features[position, index] = np.nan
+                feature_unparsable += 1
+                continue
+            features[position, index] = parsed
+
+    tie_ids = frame["_rid"].to_numpy(dtype=np.int64)
+    fit_mask = np.ones(n, dtype=bool)
+    apply_mask = mask.reindex(frame.index).fillna(False).to_numpy(dtype=bool)
+
+    filled, stats = knn_core.impute(
+        features,
+        target,
+        fit_mask,
+        apply_mask,
+        tie_ids,
+        n_neighbors=int(params.get("n_neighbors", 5)),
+        standardize=str(params.get("standardize", "none")),
+        min_overlap=int(params.get("min_overlap", 1)),
+    )
+
+    unfilled = int(stats["unfilled_no_overlap_count"]) + int(stats["unfilled_insufficient_donors_count"])
+    if unfilled and params.get("on_unfilled", "skip") == "error":
+        fail("knn_unfilled_receivers", "some receivers could not get enough neighbours", unfilled=unfilled)
+
+    scale = _observed_scale(raw_target)
+    written = 0
+    for position in np.flatnonzero(~np.isnan(filled)):
+        frame.at[frame.index[position], column] = _render_imputed(float(filled[position]), logical, scale)
+        written += 1
+
+    holdout = knn_core.holdout_error(
+        features,
+        target,
+        fit_mask,
+        apply_mask,
+        tie_ids,
+        n_neighbors=int(params.get("n_neighbors", 5)),
+        standardize=str(params.get("standardize", "none")),
+        min_overlap=int(params.get("min_overlap", 1)),
+        holdout_percent=5,
+        seed_text=seed_text,
+    )
+
+    return {
+        "column": column,
+        "logical_type": logical,
+        "output_scale": scale,
+        "n_neighbors": int(params.get("n_neighbors", 5)),
+        "standardize": str(params.get("standardize", "none")),
+        "min_overlap": int(params.get("min_overlap", 1)),
+        "fit_scope": "all",
+        "fit_row_count": n,
+        "feature_columns": feature_columns,
+        "written_cells": written,
+        "input_masking": {
+            "target_missing": target_missing,
+            "target_sentinel": target_sentinel,
+            "target_unparsable": target_unparsable,
+            "feature_missing": feature_missing,
+            "feature_sentinel": feature_sentinel,
+            "feature_unparsable": feature_unparsable,
+        },
+        "knn": stats,
+        "holdout": holdout,
+    }
 
 
 def parse_datetime(frame: pd.DataFrame, schema: dict[str, str], params: dict[str, Any], mask: pd.Series) -> None:
@@ -307,6 +590,9 @@ def map_categories(frame: pd.DataFrame, schema: dict[str, str], params: dict[str
     _require_column(frame, column)
     mapping = params["mapping"]
     unmapped = params.get("unmapped", "keep")
+    protected = sorted({value for pair in mapping.items() for value in pair if is_sentinel(value)})
+    if protected:
+        fail("protected_sentinel", "map_categories may not rewrite a missing sentinel; use standardize_missing", column=column, values=protected[:20])
 
     def map_value(value: Any) -> Any:
         if value is None or pd.isna(value):
@@ -385,6 +671,40 @@ def drop_duplicates(frame: pd.DataFrame, schema: dict[str, str], params: dict[st
     return frame.drop(index=drop_index).reset_index(drop=True), schema
 
 
+def _verify_near_duplicate_evidence(frame: pd.DataFrame, step: dict[str, Any], evidence: dict[str, dict[str, Any]]) -> None:
+    record = next((item for item in evidence.values() if item.get("kind") == "near_duplicate_analysis"), None)
+    if record is None:
+        fail("evidence_required", "near-duplicate removal needs near_duplicate_analysis evidence")
+    payload = record.get("payload", {})
+    declared = float(step["params"]["factor"])
+    evidenced = payload.get("factor")
+    if not isinstance(evidenced, (int, float)) or isinstance(evidenced, bool):
+        fail("evidence_mismatch", "near-duplicate evidence has no factor")
+    if abs(declared - float(evidenced)) > 1e-9 * max(1.0, abs(float(evidenced))):
+        fail("evidence_mismatch", "declared factor does not match the evidence", declared=declared, evidenced=evidenced)
+    expected = [tuple(int(value) for value in pair) for pair in payload.get("pairs", [])]
+    present = {int(value) for value in frame["_rid"].tolist()}
+    live = [pair for pair in expected if pair[0] in present and pair[1] in present]
+    if len(live) != len(expected):
+        fail("evidence_stale", "a base or copy row disappeared since detection", missing=len(expected) - len(live))
+    scan = detect_near_duplicates(frame)
+    if scan.pairs != live:
+        fail("evidence_stale", "near-duplicate structure changed since detection")
+
+
+def drop_near_duplicates(frame: pd.DataFrame, schema: dict[str, str], params: dict[str, Any], mask: pd.Series) -> tuple[pd.DataFrame, dict[str, str]]:
+    if not bool(mask.all()):
+        fail("invalid_scope", "near-duplicate removal only supports scope=all")
+    scan = detect_near_duplicates(frame)
+    if scan.factor is None or not scan.pairs:
+        fail("scope_anomaly", "no near-duplicate rows match the declared structure")
+    factor = float(params["factor"])
+    if abs(scan.factor - factor) > RATIO_RTOL * max(1.0, factor):
+        fail("evidence_mismatch", "near-duplicate factor changed", expected=factor, actual=scan.factor)
+    suspects = set(scan.suspect_rids)
+    return frame.loc[~frame["_rid"].isin(suspects)].reset_index(drop=True), schema
+
+
 def drop_rows(frame: pd.DataFrame, schema: dict[str, str], params: dict[str, Any], mask: pd.Series) -> tuple[pd.DataFrame, dict[str, str]]:
     return frame.loc[~mask].reset_index(drop=True), schema
 
@@ -413,6 +733,39 @@ def add_flag(frame: pd.DataFrame, schema: dict[str, str], params: dict[str, Any]
     return next_frame, next_schema
 
 
+def _changed_by_column(before: pd.DataFrame, after: pd.DataFrame, columns: list[str]) -> dict[str, int]:
+    result: dict[str, int] = {}
+    for column in columns:
+        left = before[column]
+        right = after[column]
+        different = ~(left.eq(right) | (left.isna() & right.isna()))
+        result[column] = int(different.sum())
+    return result
+
+
+def _evidence_problem_limits(step: dict[str, Any], evidence: dict[str, dict[str, Any]]) -> dict[str, int]:
+    kind = "format_parse_analysis" if step["op"] == "extract_number" else "missingness_analysis"
+    for evidence_id in step["evidence_ids"]:
+        record = evidence.get(evidence_id)
+        if not record or record.get("kind") != kind:
+            continue
+        stats_by_column = record.get("payload", {}).get("columns", {})
+        limits: dict[str, int] = {}
+        declared = step["params"].get("columns")
+        if not isinstance(declared, list):
+            declared = [step["params"].get("column")]
+        for column in declared:
+            stats = stats_by_column.get(column)
+            if not isinstance(stats, dict):
+                continue
+            if step["op"] == "extract_number":
+                limits[column] = int(stats.get("extractable", 0))
+            else:
+                limits[column] = int(stats.get("null_count", 0)) + int(stats.get("empty_count", 0))
+        return limits
+    return {}
+
+
 def validate_step_evidence(step: dict[str, Any], evidence: dict[str, dict[str, Any]], base_version: str, base_manifest_hash: str) -> list[dict[str, Any]]:
     spec = OPS[step["op"]]
     records = []
@@ -430,6 +783,23 @@ def validate_step_evidence(step: dict[str, Any], evidence: dict[str, dict[str, A
             fail("evidence_required", "operation requires evidence", op=step["op"], kind=kind)
         payload = candidates[0].get("payload", {})
         column = step["params"].get("column")
+        targets = list(step["params"].get("columns", [])) if "columns" in step["params"] else ([column] if column else [])
+        if kind == "format_parse_analysis":
+            stats_by_column = payload.get("columns", {})
+            for target in targets:
+                stats = stats_by_column.get(target)
+                if not isinstance(stats, dict):
+                    fail("evidence_mismatch", "format evidence does not cover a target column", column=target)
+                if step["op"] == "extract_number" and int(stats.get("extractable", 0)) <= 0:
+                    fail("evidence_mismatch", "format evidence has no extractable cells for a target column", column=target)
+        if kind == "missingness_analysis":
+            stats_by_column = payload.get("columns", {})
+            for target in targets:
+                stats = stats_by_column.get(target)
+                if not isinstance(stats, dict):
+                    fail("evidence_mismatch", "missingness evidence does not cover a target column", column=target)
+                if step["op"] == "impute" and int(stats.get("null_count", 0)) + int(stats.get("empty_count", 0)) <= 0:
+                    fail("evidence_mismatch", "missingness evidence has no missing cells for a target column", column=target)
         if kind == "duplicate_key_analysis" and list(payload.get("keys", [])) != list(step["params"].get("keys", [])):
             fail("evidence_mismatch", "duplicate evidence is for different keys")
         if kind == "date_format_analysis":
@@ -455,23 +825,101 @@ def validate_step_evidence(step: dict[str, Any], evidence: dict[str, dict[str, A
         if kind == "category_distribution_analysis":
             observed = set(payload.get("values", {}))
             mapped = set(step["params"].get("mapping", {}))
+            unknown = mapped - observed
+            if unknown:
+                fail("evidence_mismatch", "mapping contains values absent from the category evidence", values=sorted(unknown)[:20])
             if step["params"].get("unmapped", "keep") != "error" and observed - mapped:
                 flags.append({"code": "category_unmapped", "message": "some categories have no explicit mapping", "evidence_id": candidates[0]["evidence_id"], "count": len(observed - mapped)})
         if kind == "missing_sentinel_analysis":
-            expected = set(step["params"].get("sentinels", []))
-            observed = set(payload.get("sentinels", {}))
+            expected = {str(item).strip() for item in step["params"].get("sentinels", [])}
+            observed = {str(item).strip() for item in payload.get("sentinels", {})}
             if not expected.issubset(observed):
                 fail("evidence_mismatch", "missing sentinel evidence does not cover the declared sentinels")
     return flags
 
 
-def run_plan(state: DataState, steps: list[dict[str, Any]], evidence: dict[str, dict[str, Any]], base_manifest_hash: str, base_version: str) -> tuple[DataState, list[dict[str, Any]], list[dict[str, Any]]]:
+def _replay_steps(steps: list[dict[str, Any]], artifact: PatchArtifact) -> dict[int, tuple[dict[str, Any], list[dict[str, Any]]]]:
+    header_steps = artifact.header.get("steps")
+    if not isinstance(header_steps, list) or len(header_steps) != len(steps):
+        fail(
+            "patch_plan_mismatch",
+            "the approved patch does not describe every plan step",
+            plan_steps=len(steps),
+            patch_steps=len(header_steps) if isinstance(header_steps, list) else None,
+        )
+    rows_by_step: dict[int, list[dict[str, Any]]] = {}
+    for row in artifact.table.to_pylist():
+        step_idx = row.get("step_idx")
+        if not isinstance(step_idx, int) or isinstance(step_idx, bool) or not 0 <= step_idx < len(steps):
+            fail("patch_plan_mismatch", "a patch row references an unknown step", step_idx=step_idx)
+        rows_by_step.setdefault(step_idx, []).append(row)
+    resolved: dict[int, tuple[dict[str, Any], list[dict[str, Any]]]] = {}
+    for step_idx, (step, meta) in enumerate(zip(steps, header_steps)):
+        if not isinstance(meta, dict):
+            fail("patch_plan_mismatch", "a patch step record is not an object", step_idx=step_idx)
+        if (
+            meta.get("step_idx") != step_idx
+            or meta.get("step_id") != step["step_id"]
+            or meta.get("op") != step["op"]
+            or meta.get("step_hash") != sha256_json(step)
+        ):
+            fail("patch_plan_mismatch", "the approved patch step does not match the plan step", step_idx=step_idx, step_id=step["step_id"])
+        replay_mode = meta.get("replay_mode")
+        if replay_mode not in {"recompute", "patch"}:
+            fail("patch_plan_mismatch", "a patch step has an unknown replay mode", step_idx=step_idx, replay_mode=replay_mode)
+        declared_mode = OPS[step["op"]].replay_mode
+        if declared_mode != replay_mode:
+            fail(
+                "replay_mode_drift",
+                "the operator replay mode changed after the proposal was approved",
+                step_idx=step_idx,
+                op=step["op"],
+                approved=replay_mode,
+                current=declared_mode,
+            )
+        rows = rows_by_step.get(step_idx, [])
+        if meta.get("cell_count") != len(rows):
+            fail(
+                "patch_plan_mismatch",
+                "the patch row count differs from the approved step metadata",
+                step_idx=step_idx,
+                patched=len(rows),
+                expected=meta.get("cell_count"),
+            )
+        if replay_mode == "patch" and not rows:
+            fail("patch_step_missing", "a patch-replayed step has no cells", step_idx=step_idx, step_id=step["step_id"])
+        resolved[step_idx] = (meta, rows)
+    extra = set(rows_by_step) - set(range(len(steps)))
+    if extra:
+        fail("patch_plan_mismatch", "the patch contains rows for unknown steps", step_indices=sorted(extra))
+    return resolved
+
+
+def written_columns(step: dict[str, Any]) -> set[str]:
+    """Columns a step declares it will write. Read-only steps return an empty set."""
+    if step["op"] == "add_flag":
+        return set()
+    params = step["params"]
+    names: set[str] = set()
+    column = params.get("column")
+    if isinstance(column, str):
+        names.add(column)
+    columns = params.get("columns")
+    if isinstance(columns, list):
+        names.update(str(item) for item in columns)
+    return names
+
+
+def run_plan(state: DataState, steps: list[dict[str, Any]], evidence: dict[str, dict[str, Any]], base_manifest_hash: str, base_version: str, patch_capture: PatchCapture | None = None, replay_patch: PatchArtifact | None = None) -> tuple[DataState, list[dict[str, Any]], list[dict[str, Any]]]:
+    replay = _replay_steps(steps, replay_patch) if replay_patch is not None else None
     frame = state.frame.copy(deep=True)
     schema = dict(state.schema)
     step_stats: list[dict[str, Any]] = []
     flags: list[dict[str, Any]] = []
-    for step in steps:
+    for step_idx, step in enumerate(steps):
         spec = OPS[step["op"]]
+        replay_meta, replay_rows = replay[step_idx] if replay is not None else (None, [])
+        replay_mode = str(replay_meta["replay_mode"]) if replay_meta is not None else spec.replay_mode
         if not spec.supported:
             fail("op_unavailable", "operation is not implemented in this safety core", op=step["op"])
         if step["op"] in {"cast_type", "parse_datetime", "convert_unit"} and step["scope"]["kind"] != "all":
@@ -486,12 +934,43 @@ def run_plan(state: DataState, steps: list[dict[str, Any]], evidence: dict[str, 
         before = frame.copy(deep=True)
         op = step["op"]
         params = step["params"]
-        if op == "cast_type":
+        ambiguous_counts: dict[str, int] = {}
+        op_stats: dict[str, Any] = {}
+        if replay_mode != "patch":
+            if op == "drop_near_duplicates":
+                _verify_near_duplicate_evidence(frame, step, evidence)
+            if op == "extract_number":
+                for column in params["columns"]:
+                    kinds = frame.loc[mask, column].map(classify_numeric_text)
+                    count = int(kinds.isin(["ambiguous", "date_like"]).sum())
+                    if count:
+                        ambiguous_counts[column] = count
+        if replay_meta is not None and replay_mode == "patch":
+            frame = apply_step_patch(
+                frame,
+                step,
+                replay_rows,
+                step_idx,
+                expected_cell_count=int(replay_meta["cell_count"]),
+            )
+        elif op == "cast_type":
             cast_type(frame, schema, params, mask)
         elif op == "standardize_missing":
             standardize_missing(frame, schema, params, mask)
         elif op == "normalize_text":
             normalize_text(frame, schema, params, mask)
+        elif op == "extract_number":
+            extract_number(frame, schema, params, mask)
+        elif op == "impute":
+            impute(frame, schema, params, mask)
+        elif op == "impute_knn":
+            op_stats = impute_knn(
+                frame, schema, params, mask,
+                seed_text=(
+                    f"impute_knn:{params['column']}:{params.get('n_neighbors', 5)}:"
+                    f"{params.get('standardize', 'none')}:{params.get('min_overlap', 1)}"
+                ),
+            )
         elif op == "parse_datetime":
             parse_datetime(frame, schema, params, mask)
         elif op == "map_categories":
@@ -504,6 +983,8 @@ def run_plan(state: DataState, steps: list[dict[str, Any]], evidence: dict[str, 
             set_cell(frame, schema, params, mask)
         elif op == "drop_duplicates":
             frame, schema = drop_duplicates(frame, schema, params, mask)
+        elif op == "drop_near_duplicates":
+            frame, schema = drop_near_duplicates(frame, schema, params, mask)
         elif op == "drop_rows":
             frame, schema = drop_rows(frame, schema, params, mask)
         elif op == "drop_column":
@@ -517,6 +998,22 @@ def run_plan(state: DataState, steps: list[dict[str, Any]], evidence: dict[str, 
         if not set(frame["_rid"].tolist()).issubset(set(before["_rid"].tolist())):
             fail("row_identity_violation", "operation introduced new rows")
         diff_table, summary = diff_frames(before, frame)
+        if op == "extract_number" and ambiguous_counts:
+            flags.append({
+                "code": "ambiguous_numeric_text_skipped",
+                "message": "ambiguous numeric text was left untouched and needs a human decision",
+                "step_id": step["step_id"],
+                "counts": ambiguous_counts,
+            })
+        if op in {"extract_number", "impute", "impute_knn"}:
+            limits = _evidence_problem_limits(step, evidence)
+            target_columns = params.get("columns") if isinstance(params.get("columns"), list) else [params["column"]]
+            for column, changed_count in _changed_by_column(before, frame, target_columns).items():
+                limit = limits.get(column)
+                if limit is None:
+                    fail("evidence_mismatch", "no problem count is available for a target column", column=column)
+                if changed_count > limit:
+                    fail("evidence_scope_exceeded", "operation changed more cells than the evidence reported", column=column, changed=changed_count, allowed=limit)
         if summary["rows_removed"] == 0 and summary["changed_cells"] == 0 and not summary["columns_added"] and not summary["columns_removed"]:
             fail("no_effect", "operation made no change", step_id=step["step_id"])
         if summary["changed_cells"]:
@@ -546,15 +1043,31 @@ def run_plan(state: DataState, steps: list[dict[str, Any]], evidence: dict[str, 
                         "before_distinct": int(before_values.nunique()),
                         "after_distinct": int(after_values.nunique()),
                     })
-        step_stats.append({
+        entry = {
             "step_id": step["step_id"],
             "op": op,
+            "replay_mode": replay_mode,
             "params": dict(params),
             "evidence_ids": list(step["evidence_ids"]),
             "scope_hit_count": hit,
             "scope_rid_digest": scope_rid_digest,
             "diff": summary,
-        })
+        }
+        if op_stats:
+            entry["details"] = op_stats
+        if op == "impute_knn" and summary["changed_cells"]:
+            flags.append({
+                "code": "model_based_imputation",
+                "message": "KNN fills cells with values estimated from other rows and requires human review",
+                "step_id": step["step_id"],
+                "column": params["column"],
+                "changed_cells": summary["changed_cells"],
+                "fit_scope": "all",
+                "n_neighbors": params.get("n_neighbors", 5),
+            })
+        step_stats.append(entry)
+        if patch_capture is not None:
+            patch_capture.add(step_idx, step, before, frame, replay_mode=replay_mode)
     literal_write_steps = [step["step_id"] for step in steps if step["op"] in {"set_cell", "fill_constant"}]
     if literal_write_steps:
         flags.append({

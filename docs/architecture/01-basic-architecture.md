@@ -151,7 +151,7 @@ dq run  (Python) ──spawn Node──> dq-host（Node + Pi SDK，加载同一�
 | **ApprovalBroker** | 审批收集器。把内核或宿主返回的审批请求呈现给人类，并把决定交回内核；它不替代策略判定。 | `needs_approval` 或 `review_required` 信号（含 plan_hash、风险、影响范围）。 | 审批记录（plan_hash、decision、decided_by、channel、timestamp）。 | 高风险操作无法被收集和确认，只能失败关闭；模型不能因此获得绕过策略的能力。 |
 | **TraceWriter** | Pi 宿主（Pi TUI 或 `dq-host`）侧的唯一审计日志记录器。按时间戳落盘每一次模型请求、工具输入输出、耗时与成本。 | Pi 宿主各环节产生的状态事件流。 | `runs/<id>/trace.jsonl`（确定性的单条结构化追加记录）。 | 失去事后复盘依据，无法准确统计大模型在本次清洗中消耗了多少 Token、踩了多少次重试坑、被拒绝了多少次。 |
 | **PythonBridge** | Pi 宿主连接底层 Python 的无状态管道接口。负责子进程唤起与标准 I/O 监听。 | 工具调用请求结构体（Request JSON）。 | 统一响应包裹（Envelope JSON），以及提取自标准错误的进度输出。 | Pi 宿主将无法操作本地表格数据；大模型所做的判断将无法触碰到实际文件。 |
-| **`dq_core`** (Python) | 包含 13 个原子算子的纯数据处理库。所有表格计算与数学规则的单一真实来源。 | 目标版本路径、算子名称与清洗参数。 | 处理后的物理 Parquet 切片、数据画像报告、成功/失败标志。 | 系统失去所有实质性的特征计算与数据清洗能力，退化为一个只能“空谈方案”的纯聊天机器人。 |
+| **`dq_core`** (Python) | 包含 17 个原子算子的纯数据处理库。所有表格计算与数学规则的单一真实来源。 | 目标版本路径、算子名称与清洗参数。 | 处理后的物理 Parquet 切片、数据画像报告、成功/失败标志。 | 系统失去所有实质性的特征计算与数据清洗能力，退化为一个只能“空谈方案”的纯聊天机器人。 |
 | **`dq` CLI** (Python) | 整个系统的统一物理总入口。对外屏蔽底层双语言混合编排细节。 | 用户在终端输入的命令行参数（如 `dq init`, `dq chat`）。 | 触发内部对应函数，或启动 Node 宿主（Pi TUI 或 `dq-host`）。 | 数据科学家必须自己去记忆繁复的双语言运行指令（既要敲 Node 又要敲 Python 传参），极易由于参数传递错误引发崩溃。 |
 | **`dq-eval`** (Python) | 隔绝于智能体体系外的独立评估裁判。比对发布成果与秘密真值。 | 人类正式发布的产物 `published/` 和秘密黄金参考 `oracle/`。 | 修复准确率报告、测试集机器学习 F1-score / RMSE 等指标。 | 无法获知大模型清洗出的数据到底是真的去除了噪音，还是把有用信号破坏了。 |
 | **`workspace`** | 磁盘持久化根目录。以文件形式保存系统运行每一步痕迹。 | 原始文件、每次保存的操作结果。 | 供各组件读取的 Parquet 快照、manifest 和运行记录。 | 无法持久化、恢复或审计；进程退出或断电后，中间成果会丢失。 |
@@ -173,7 +173,7 @@ dq run  (Python) ──spawn Node──> dq-host（Node + Pi SDK，加载同一�
 
 ## 6. 五个领域工具与十三算子的关系
 
-为了保证大模型在清洗时的严谨性，本架构推行了一个极度关键的工程设计：**大模型能看见并调用的数据领域“工具（Tools）”只有 5 个：`inspect`、`profile`、`detect`、`propose_plan`、`verify`；另有一个用于语义澄清的宿主工具 `ask_user`，所以模型可见工具总数是 6。底层的 13 个具体数据“算子（Ops）”被完全封装在方案内部，模型无法直接调用算子，也不能回滚或直接提交版本。**
+为了保证大模型在清洗时的严谨性，本架构推行了一个极度关键的工程设计：**大模型能看见并调用的数据领域“工具（Tools）”只有 5 个：`inspect`、`profile`、`detect`、`propose_plan`、`verify`；另有一个用于语义澄清的宿主工具 `ask_user`，所以模型可见工具总数是 6。底层的 17 个具体数据“算子（Ops）”被完全封装在方案内部，模型无法直接调用算子，也不能回滚或直接提交版本。**
 
 ```text
                +-------------------------------------------------------+
@@ -188,7 +188,7 @@ dq run  (Python) ──spawn Node──> dq-host（Node + Pi SDK，加载同一�
                                           | 装填具体清洗方案；宿主审批后提交
                                           v
 +-------------------------------------------------------------------------------------+
-|                      dq_core 内部严格受控的 13 个清洗算子 (Ops)                       |
+|                      dq_core 内部严格受控的 17 个清洗算子 (Ops)                       |
 |                                                                                     |
 |  [类型与格式 R1]   cast_type, standardize_missing, normalize_text, parse_datetime   |
 |  [映射与单位 R2]   map_categories, convert_unit                                     |
@@ -201,7 +201,7 @@ dq run  (Python) ──spawn Node──> dq-host（Node + Pi SDK，加载同一�
 
 > **补充说明**：`ask_user` 专用于向人类进行语义层面的澄清（例如：“*在当前列中，-1 代表缺失值还是真实的测量值？*”），**严禁用于高风险审批流**，回答也永远不会变成审批。审批由宿主生成并校验，提交由宿主调用 `approveAndCommit`，`revert` 由宿主的 `HostControl.revert` 执行，`publish` 由人类命令执行；它们都不是模型工具。
 
-### 为什么坚决不让模型直接单步调用 13 个算子？
+### 为什么坚决不让模型直接单步调用 17 个算子？
 1. **防止灾难性单步修改（缺乏前置推演）**：
    如果允许模型直接调用 `drop_column` 算子，模型往往会在未通盘审查相关依赖时直接落盘破坏数据。强制要求模型先通过 `propose_plan` 将包含算子的计划提交并生成哈希提案，能给予内核验证规则、预估数据影响行数以及做风控定级的缓冲带。
 2. **保障操作的原子性（All-or-Nothing）**：
@@ -232,9 +232,9 @@ dq run  (Python) ──spawn Node──> dq-host（Node + Pi SDK，加载同一�
 ### 算子风险等级（Risk Classes）划分
 *   **R0（观察标记）**：`add_flag`（仅新增辅助列，完全不破坏原数据）。
 *   **R1（格式标准化）**：`cast_type`、`standardize_missing`、`normalize_text`、`parse_datetime`。
-*   **R2（语义映射与单位转换）**：`map_categories`、`convert_unit`。
-*   **R3（数值替换）**：`fill_constant`、`set_cell`、`handle_outliers`。
-*   **R4（样本级剔除）**：`drop_rows`、`drop_duplicates`。
+*   **R2（语义映射、抽数与单位转换）**：`map_categories`、`convert_unit`、`extract_number`。
+*   **R3（数值替换）**：`fill_constant`、`set_cell`、`handle_outliers`、`impute`、`impute_knn`。
+*   **R4（样本级剔除）**：`drop_rows`、`drop_duplicates`、`drop_near_duplicates`。
 *   **R5（架构级破坏）**：`drop_column`。
 
 ### 自主性行为矩阵
@@ -396,7 +396,7 @@ workspace/
 | **Fail-closed** | 失败关闭 | 拿不准或没人批准时，默认“不做”，而不是“先做了再说”。 | 无 TTY、审批缺失、版本冲突时停止或拒绝，不静默继续。 |
 | **Candidate** | 候选版本 | 已经生成、可以被检查，但还没有正式交付的版本。 | Agent 结束时的最高版本；只有人类 `dq publish` 后才进入 `published/`。 |
 | **Split-aware** | 分切感知 | 做统计时知道哪些行是 train、哪些是 test，绝不混在一起算。 | 统计型算子只能在 train 上 fit，再 transform test；`cleaned` 阶段也不能全表混算。 |
-| **Op** | 算子 | 一个最小的、受控的数据操作，例如“把某列转成日期”。 | 13 个白名单操作；只能出现在 plan 里，模型不能单独调用。 |
+| **Op** | 算子 | 一个最小的、受控的数据操作，例如“把某列转成日期”。 | 17 个白名单操作；只能出现在 plan 里，模型不能单独调用。 |
 | **Autonomy mode** | 自主性模式 | 决定 agent 遇到风险时是自动做、先问、还是完全自主。 | 三档为逐提案审批档（`review`）、风险分级档（`guarded`）、全自动档（`auto`，未开放）；含义与直觉陷阱见 [`concepts/02-canonical-terms.md`](../concepts/02-canonical-terms.md)。 |
 | **Workspace** | 工作区 | 项目在磁盘上的根目录，所有版本和运行记录都在这里。 | `raw/`、`store/`、`runs/`、`published/` 的父目录。 |
 | **Data leakage** | 数据泄漏 | 训练时不小心用到了测试集的信息，导致分数虚高。 | `_split` + split-aware 统计 + 评测隔离要共同防止的事。 |

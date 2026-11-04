@@ -39,8 +39,8 @@ def handle_request(payload: Any, session: AgentSession) -> dict[str, Any]:
         require_exact_keys(args, {"column", "keys", "date_column", "date_format", "alternative_format", "category_column", "sentinels"}, "profile args")
         result = session.profile(**args)
     elif tool == "detect":
-        require_exact_keys(args, set(), "detect args")
-        result = session.detect()
+        require_exact_keys(args, {"k"}, "detect args")
+        result = session.detect(k=args.get("k"))
     elif tool == "propose_plan":
         require_exact_keys(args, {"plan"}, "propose_plan args")
         result = session.propose_plan(args.get("plan"))

@@ -23,7 +23,7 @@ const MAX_STDOUT_BYTES = 8 * 1024 * 1024;
 const MAX_STDERR_BYTES = 64 * 1024;
 
 export type Autonomy = "review" | "guarded";
-export type BridgeKind = "tool" | "host_approve_commit" | "host_export_preview_diff" | "host_revert" | "host_status";
+export type BridgeKind = "tool" | "host_approve_commit" | "host_export_preview_diff" | "host_export_dataset" | "host_revert" | "host_status" | "host_record_user_decision";
 
 export interface PythonBridgeOptions {
   pythonPath: string;
@@ -47,6 +47,33 @@ export interface ApprovalOptions extends CallOptions {
 export interface RevertOptions extends CallOptions {
   reason?: string;
   actor?: string;
+}
+
+export interface ExportDatasetOptions extends CallOptions {
+  report?: string;
+  waivers?: string[];
+  waiverReason?: string;
+}
+
+export interface UserDecisionPayload {
+  question_id: string;
+  question: string;
+  answer_text: string;
+  option_index: number;
+  option_label: string;
+  option_effect: string;
+  column: string;
+  kind: "domain_bound" | "approve_modify";
+  lower?: number;
+  upper?: number;
+  replacement?: string | number | boolean | null;
+  source: "user";
+}
+
+export interface UserDecisionResult {
+  evidence_id: string;
+  decision_id: string;
+  base_version: string;
 }
 
 export interface WorkspaceStatus {
@@ -189,6 +216,64 @@ export class PythonBridge {
    * Move HEAD back to an ancestor. This is a host-only action and is never
    * registered as a model tool. The immutable data versions are not rewritten.
    */
+  /**
+   * Write a transport export through the host-side quality gate. This is a
+   * human command, never a model tool; the Python kernel decides whether the
+   * current HEAD is allowed to leave the workspace.
+   */
+  exportDataset(output: string, options: ExportDatasetOptions = {}): Promise<unknown> {
+    if (typeof output !== "string" || !output || output.length > 4096) {
+      throw new BridgeError("invalid_export", "output must be a non-empty string of at most 4096 characters");
+    }
+    if (options.report !== undefined && (typeof options.report !== "string" || !options.report || options.report.length > 4096)) {
+      throw new BridgeError("invalid_export", "report must be a non-empty string or omitted");
+    }
+    const waivers = options.waivers ?? [];
+    if (!Array.isArray(waivers) || waivers.length > 20 || waivers.some((item) => typeof item !== "string" || item.length > 200)) {
+      throw new BridgeError("invalid_export", "waivers must contain at most 20 short strings");
+    }
+    if (options.waiverReason !== undefined && (typeof options.waiverReason !== "string" || options.waiverReason.length > 500)) {
+      throw new BridgeError("invalid_export", "waiverReason must be a string of at most 500 characters");
+    }
+    const requestId = this.#nextRequestId();
+    const payload: Record<string, unknown> = { output, waivers };
+    if (options.report !== undefined) payload.report = options.report;
+    if (options.waiverReason !== undefined) payload.waiver_reason = options.waiverReason;
+    return this.#enqueue(() =>
+      this.#invoke(requestId, "host_export_dataset", payload, true, options.signal),
+    );
+  }
+
+  /**
+   * Record a structured user decision selected in ask_user. This is a host
+   * action: Python writes the evidence record, and the model only receives
+   * the evidence id it may cite in a later plan.
+   */
+  async recordUserDecision(payload: UserDecisionPayload, options: CallOptions = {}): Promise<UserDecisionResult> {
+    const requestId = this.#nextRequestId();
+    const result = await this.#enqueue(() =>
+      this.#invoke(
+        requestId,
+        "host_record_user_decision",
+        payload as unknown as Record<string, unknown>,
+        true,
+        options.signal,
+      ),
+    );
+    if (result === null || typeof result !== "object" || Array.isArray(result)) {
+      throw new BridgeError("bridge_bad_envelope", "user decision result is not an object", {}, requestId);
+    }
+    const body = result as Record<string, unknown>;
+    if (
+      typeof body.evidence_id !== "string" ||
+      typeof body.decision_id !== "string" ||
+      typeof body.base_version !== "string"
+    ) {
+      throw new BridgeError("bridge_bad_envelope", "user decision result has the wrong shape", {}, requestId);
+    }
+    return { evidence_id: body.evidence_id, decision_id: body.decision_id, base_version: body.base_version };
+  }
+
   revert(targetVersion: string, options: RevertOptions = {}): Promise<unknown> {
     if (typeof targetVersion !== "string" || !targetVersion) {
       throw new BridgeError("invalid_revert", "targetVersion must be a non-empty string");

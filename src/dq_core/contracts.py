@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import decimal
 import math
 import re
 from dataclasses import dataclass
@@ -27,9 +28,12 @@ FORBIDDEN_TOOLS = ("bash", "shell", "exec", "read", "write", "edit", "web", "net
 
 GENERATED_EVIDENCE_KINDS = frozenset({
     "missing_sentinel_analysis",
+    "missingness_analysis",
+    "format_parse_analysis",
     "date_format_analysis",
     "category_distribution_analysis",
     "duplicate_key_analysis",
+    "near_duplicate_analysis",
 })
 
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_ .\-\u4e00-\u9fff]*$")
@@ -45,6 +49,7 @@ class OpSpec:
     destructive: bool = False
     semantic: bool = False
     supported: bool = True
+    replay_mode: str = "recompute"
 
 
 OPS: dict[str, OpSpec] = {
@@ -58,9 +63,13 @@ OPS: dict[str, OpSpec] = {
     "set_cell": OpSpec("R3"),
     "handle_outliers": OpSpec("R3", ("outlier_distribution_analysis",), semantic=True, supported=False),
     "drop_duplicates": OpSpec("R4", ("duplicate_key_analysis",), destructive=True),
+    "drop_near_duplicates": OpSpec("R4", ("near_duplicate_analysis",), destructive=True),
     "drop_rows": OpSpec("R4", destructive=True),
     "drop_column": OpSpec("R5", destructive=True),
     "add_flag": OpSpec("R0"),
+    "extract_number": OpSpec("R2", ("format_parse_analysis",), semantic=True),
+    "impute": OpSpec("R3", ("missingness_analysis",), semantic=True),
+    "impute_knn": OpSpec("R3", ("missingness_analysis",), semantic=True, replay_mode="patch"),
 }
 
 PARAM_KEYS: dict[str, set[str]] = {
@@ -72,11 +81,15 @@ PARAM_KEYS: dict[str, set[str]] = {
     "convert_unit": {"column", "factor", "offset", "output_scale"},
     "handle_outliers": {"column", "method", "threshold", "action"},
     "drop_duplicates": {"keys", "keep"},
+    "drop_near_duplicates": {"factor"},
     "drop_rows": set(),
     "drop_column": {"column"},
     "fill_constant": {"column", "value"},
     "set_cell": {"column", "value"},
     "add_flag": {"name", "conditions", "mode"},
+    "extract_number": {"columns", "pattern", "on_unparsed"},
+    "impute": {"columns", "method", "value", "fit_scope", "on_all_missing"},
+    "impute_knn": {"column", "feature_columns", "n_neighbors", "standardize", "min_overlap", "fit_scope", "on_unfilled"},
 }
 
 FORBIDDEN_KEYS = {
@@ -99,6 +112,15 @@ def validate_identifier(value: Any, where: str) -> str:
     if not isinstance(value, str) or not value or len(value) > 128 or not IDENTIFIER.match(value):
         fail("invalid_identifier", f"invalid identifier in {where}", value=str(value)[:80])
     return value
+
+
+def validate_columns(value: Any, where: str) -> list[str]:
+    if not isinstance(value, list) or not value or len(value) > 50:
+        fail("invalid_params", f"{where} must be a non-empty list of at most 50 columns")
+    names = [validate_identifier(item, where) for item in value]
+    if len(set(names)) != len(names):
+        fail("invalid_params", f"{where} contains duplicate columns")
+    return names
 
 
 def _json_scalar(value: Any) -> bool:
@@ -192,7 +214,7 @@ def validate_params(op: str, params: Any) -> dict[str, Any]:
         fail("invalid_params", "params must be an object")
     require_exact_keys(params, PARAM_KEYS[op], f"params for {op}")
     normalized = dict(params)
-    if op in {"cast_type", "standardize_missing", "normalize_text", "parse_datetime", "map_categories", "convert_unit", "handle_outliers", "fill_constant", "set_cell", "drop_column"}:
+    if op in {"cast_type", "standardize_missing", "normalize_text", "parse_datetime", "map_categories", "convert_unit", "handle_outliers", "fill_constant", "set_cell", "drop_column", "impute_knn"}:
         normalized["column"] = validate_identifier(params.get("column"), "params.column")
     if op == "cast_type":
         if params.get("to") not in {"string", "int64", "decimal", "boolean", "datetime"}:
@@ -226,6 +248,52 @@ def validate_params(op: str, params: Any) -> dict[str, Any]:
                 fail("invalid_params", f"{field} must be a decimal string")
         if "output_scale" in params and (not isinstance(params["output_scale"], int) or isinstance(params["output_scale"], bool) or params["output_scale"] < 0 or params["output_scale"] > 12):
             fail("invalid_params", "output_scale must be 0..12")
+    elif op == "extract_number":
+        normalized["columns"] = validate_columns(params.get("columns"), "params.columns")
+        pattern = params.get("pattern")
+        if pattern is not None:
+            if not isinstance(pattern, str) or not pattern or len(pattern) > 200:
+                fail("invalid_params", "pattern must be a short regular expression")
+            try:
+                compiled = re.compile(pattern)
+            except re.error as error:
+                fail("invalid_params", "pattern is not a valid regular expression", error=str(error))
+            if compiled.groups > 1:
+                fail("invalid_params", "pattern must have at most one capturing group")
+        if params.get("on_unparsed", "keep") not in {"keep", "null", "error"}:
+            fail("invalid_params", "on_unparsed must be keep, null, or error")
+    elif op == "impute":
+        normalized["columns"] = validate_columns(params.get("columns"), "params.columns")
+        method = params.get("method")
+        if method not in {"median", "mode", "constant"}:
+            fail("invalid_params", "method must be median, mode, or constant")
+        if method == "constant":
+            if not _json_scalar(params.get("value")):
+                fail("invalid_params", "constant imputation needs a scalar value")
+        elif "value" in params:
+            fail("invalid_params", "value is only allowed with method=constant")
+        if params.get("fit_scope", "all") not in {"all"}:
+            fail("unsupported_fit_scope", "only fit_scope=all is implemented")
+        if params.get("on_all_missing", "error") not in {"error", "keep"}:
+            fail("invalid_params", "on_all_missing must be error or keep")
+    elif op == "impute_knn":
+        column = normalized["column"]
+        feature_columns = validate_columns(params.get("feature_columns"), "params.feature_columns")
+        if column in feature_columns:
+            fail("invalid_params", "the target column cannot also be a feature column", column=column)
+        normalized["feature_columns"] = feature_columns
+        n_neighbors = params.get("n_neighbors", 5)
+        if not isinstance(n_neighbors, int) or isinstance(n_neighbors, bool) or not 1 <= n_neighbors <= 50:
+            fail("invalid_params", "n_neighbors must be an integer from 1 to 50")
+        if params.get("standardize") not in {"none", "zscore"}:
+            fail("invalid_params", "standardize must be none or zscore")
+        min_overlap = params.get("min_overlap", 1)
+        if not isinstance(min_overlap, int) or isinstance(min_overlap, bool) or min_overlap < 1:
+            fail("invalid_params", "min_overlap must be a positive integer")
+        if params.get("fit_scope", "all") not in {"all"}:
+            fail("unsupported_fit_scope", "only fit_scope=all is implemented")
+        if params.get("on_unfilled", "skip") not in {"skip", "error"}:
+            fail("invalid_params", "on_unfilled must be skip or error")
     elif op == "drop_duplicates":
         keys = params.get("keys")
         if not isinstance(keys, list) or not keys:
@@ -233,6 +301,17 @@ def validate_params(op: str, params: Any) -> dict[str, Any]:
         normalized["keys"] = [validate_identifier(item, "params.keys") for item in keys]
         if params.get("keep", "first") not in {"first", "last"}:
             fail("invalid_params", "keep must be first or last")
+    elif op == "drop_near_duplicates":
+        factor = params.get("factor")
+        if not isinstance(factor, str):
+            fail("invalid_params", "factor must be a decimal string")
+        try:
+            parsed = decimal.Decimal(factor)
+        except decimal.InvalidOperation:
+            fail("invalid_params", "factor must be a decimal string", value=factor[:40])
+        if not parsed.is_finite() or parsed <= 1 or parsed > decimal.Decimal("1e12"):
+            fail("invalid_params", "factor must be finite and greater than 1")
+        normalized["factor"] = format(parsed.normalize(), "f")
     elif op == "fill_constant":
         if not _json_scalar(params.get("value")):
             fail("invalid_params", "fill value must be a scalar")

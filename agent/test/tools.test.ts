@@ -157,3 +157,13 @@ test("reproducibility hashes are stable and cover the model-visible contract", (
   assert.match(SYSTEM_PROMPT_SHA256, /^[0-9a-f]{64}$/);
   assert.equal(SYSTEM_PROMPT_SHA256, sha256Text(SYSTEM_PROMPT));
 });
+
+test("detect and verify descriptions state their limited scope", () => {
+  const tools = buildDqTools(bridgeBackend({ callTool: async () => ({}) }));
+  const detect = tool(tools, "detect");
+  const verify = tool(tools, "verify");
+
+  assert.match(detect.description, /not a clean-data certificate/);
+  assert.match(detect.description, /no issue means no covered rule matched/);
+  assert.match(verify.description, /does not establish data quality/);
+});

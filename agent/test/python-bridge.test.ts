@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BridgeError, PythonBridge } from "../src/python-bridge.ts";
 import { bridgeFor, makeWorkspace, pythonPath, setCellPlan, tempRoot } from "./helpers.ts";
@@ -163,4 +164,29 @@ test("an agent actor cannot invoke host revert", async (t) => {
     () => bridge.revert(before.version, { actor: "agent" }),
     (error) => error instanceof BridgeError && error.code === "host_required",
   );
+});
+
+test("a structured user decision is written by the host and returns its evidence id", async (t) => {
+  const { workspace } = makeWorkspace(t);
+  const bridge = bridgeFor(workspace, "guarded");
+  const result = await bridge.recordUserDecision({
+    question_id: "q_001_abcdef",
+    question: "Which value should be used?",
+    answer_text: "1. use 0",
+    option_index: 1,
+    option_label: "use 0",
+    option_effect: "write 0",
+    column: "note",
+    kind: "approve_modify",
+    replacement: "0",
+    source: "user",
+  });
+  assert.match(result.evidence_id, /^ev_[0-9a-f]{12,64}$/);
+  assert.match(result.decision_id, /^ud_[0-9a-f]{12,64}$/);
+  assert.match(result.base_version, /^v_/);
+  const path = join(workspace, "runs", bridge.runId, "evidence", result.evidence_id + ".json");
+  const record = JSON.parse(readFileSync(path, "utf8"));
+  assert.equal(record.kind, "user_decision");
+  assert.equal(record.payload.column, "note");
+  assert.equal(record.payload.replacement, "0");
 });

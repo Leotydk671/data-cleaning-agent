@@ -311,3 +311,19 @@ def test_cli_accepts_a_utf8_bom_script(tmp_path: Path, capsys) -> None:
     code, payload = run_json(capsys, ["--workspace", str(workspace.root), "--json", "propose", "--script", str(path)])
     assert code == 0
     assert payload["ok"] is True
+
+
+def test_cli_patch_summarizes_a_committed_version(tmp_path: Path, capsys) -> None:
+    from dq_core.host import HostControl
+
+    workspace = make_workspace(tmp_path)
+    session = AgentSession(workspace, autonomy="review", run_id="run_cli_patch")
+    proposal = session.propose_plan(set_cell_plan(workspace))
+    committed = HostControl(workspace).approve_and_commit(session, proposal["proposal_id"])
+
+    code = cli.main(["--workspace", str(workspace.root), "patch"])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "patch: verified" in captured.out
+    assert committed["version"] in captured.out
+    assert proposal["patch_sha256"] in captured.out

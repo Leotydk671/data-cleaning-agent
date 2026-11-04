@@ -93,7 +93,7 @@ def _validate_script(script: Any, current_head: str) -> list[tuple[str, dict[str
 
 
 def cmd_init(args: argparse.Namespace) -> dict[str, Any]:
-    workspace = Workspace.create(_workspace_path(args), Path(args.csv).resolve(), args.dataset_id)
+    workspace = Workspace.create(_workspace_path(args), Path(args.csv).resolve(), args.dataset_id, getattr(args, "protected", None))
     return {
         "ok": True,
         "command": "init",
@@ -173,6 +173,22 @@ def cmd_propose(args: argparse.Namespace) -> dict[str, Any]:
         "proposals": proposals,
         "responses": responses,
     }
+
+
+def cmd_patch(args: argparse.Namespace) -> dict[str, Any]:
+    workspace = _open_workspace(args)
+    result = HostControl(workspace).patch_summary(args.version)
+    return {"ok": True, "command": "patch", **result}
+
+
+def cmd_export(args: argparse.Namespace) -> dict[str, Any]:
+    workspace = _open_workspace(args)
+    return HostControl(workspace).export_dataset(
+        args.output,
+        report=args.report,
+        waivers=args.waive,
+        waiver_reason=args.waiver_reason,
+    )
 
 
 def cmd_diff(args: argparse.Namespace) -> dict[str, Any]:
@@ -369,7 +385,55 @@ def _render(result: dict[str, Any]) -> str:
             f"assertions: {len(inner['results'])}\ncontent_verified: {verified}\n"
             f"event_chain_ok: {result['event_chain_ok']}"
         )
+    if command == "export":
+        return _render_export(result)
+    if command == "patch":
+        return _render_patch(result)
     return json.dumps(result, ensure_ascii=False, sort_keys=True)
+
+
+def _render_patch(result: dict[str, Any]) -> str:
+    lines = [
+        "patch: verified (logical hash matches the manifest)",
+        f"version: {result['version']}",
+        f"cells: {result['cell_count']}  steps: {len(result.get('steps') or [])}",
+        f"patch_sha256: {result['sha256']}",
+        f"base: {result['base_version']}",
+        f"result_data_sha256: {result['result_data_sha256']}",
+    ]
+    for step in result.get("steps") or []:
+        lines.append(
+            f"  step {step.get('step_idx')} {step.get('op')} ({step.get('step_id')}): "
+            f"cells={step.get('cell_count')} rows_removed={step.get('rows_removed')} "
+            f"columns_added={len(step.get('columns_added') or [])} "
+            f"columns_removed={len(step.get('columns_removed') or [])} "
+            f"replay={step.get('replay_mode')}"
+        )
+    return "\n".join(lines)
+
+
+def _render_export(result: dict[str, Any]) -> str:
+    lines = [
+        "export: transport (not a clean certificate)",
+        f"file: {result['path']}",
+        f"report: {result['report_path']}",
+        f"version: {result['version']}",
+        f"rows: {result['row_count']}  columns: {len(result['columns'])}",
+        f"csv_sha256: {result['csv_sha256']}",
+    ]
+    for check in result["checks"]:
+        status = check["status"]
+        if status == "pass":
+            continue
+        lines.append(f"check {check['code']}: {status}")
+        if check.get("fingerprint"):
+            lines.append(f"  fingerprint: {check['fingerprint']}")
+    for waiver in result.get("waivers", []):
+        lines.append(f"waived {waiver['check']} ({waiver['fingerprint']}): {_quote(waiver.get('reason'))}")
+    lines.append("limitations:")
+    for limitation in result.get("limitations", []):
+        lines.append(f"  - {limitation}")
+    return "\n".join(lines)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -381,6 +445,7 @@ def build_parser() -> argparse.ArgumentParser:
     init = subparsers.add_parser("init", help="create a workspace from a CSV file")
     init.add_argument("--csv", required=True)
     init.add_argument("--dataset-id", default=None)
+    init.add_argument("--protected", action="append", default=None, help="column the agent may never modify (repeatable)")
     init.set_defaults(handler=cmd_init)
 
     status = subparsers.add_parser("status", help="show workspace state")
@@ -407,6 +472,17 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--version", default=None)
     verify.add_argument("--assertions", default=None)
     verify.set_defaults(handler=cmd_verify)
+
+    patch = subparsers.add_parser("patch", help="verify and summarize the per-cell patch for a version")
+    patch.add_argument("--version", default=None)
+    patch.set_defaults(handler=cmd_patch)
+
+    export = subparsers.add_parser("export", help="write a transport export after the host-side quality gate")
+    export.add_argument("--output", required=True, help="target CSV path; must be outside the workspace")
+    export.add_argument("--report", default=None, help="report JSON path (default: report.json beside the CSV)")
+    export.add_argument("--waive", action="append", default=[], help="waive one finding as CHECK_CODE:fingerprint")
+    export.add_argument("--waiver-reason", default=None, help="human reason recorded with every waiver")
+    export.set_defaults(handler=cmd_export)
     return parser
 
 

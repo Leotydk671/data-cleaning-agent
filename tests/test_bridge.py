@@ -93,6 +93,16 @@ def export_request(proposal_id: str, preview_hash: str, request_id: str = "req-5
     }
 
 
+def export_dataset_request(output: str, request_id: str = "req-6", run_id: str = RUN_ID, **extra) -> dict:
+    return {
+        "bridge_version": BRIDGE_VERSION,
+        "request_id": request_id,
+        "kind": "host_export_dataset",
+        "run_id": run_id,
+        "payload": {"output": output, **extra},
+    }
+
+
 class _Stdin:
     def __init__(self, raw: str) -> None:
         self.buffer = io.BytesIO(raw.encode("utf-8"))
@@ -154,6 +164,42 @@ def test_bridge_exports_a_verified_preview_only_as_a_host_action(tmp_path, monke
         monkeypatch,
         workspace,
         tool_request("export_preview_diff", {"proposal_id": proposal["proposal_id"]}),
+        mode="review",
+        allow_host_actions=True,
+    )
+    assert code == 0
+    assert model_attempt["ok"] is False
+    assert model_attempt["error"]["code"] == "unknown_tool"
+
+
+def test_bridge_exports_a_transport_dataset_only_as_a_host_action(tmp_path, monkeypatch) -> None:
+    workspace = make_workspace(tmp_path)
+    _, verified, _ = run_bridge(
+        monkeypatch,
+        workspace,
+        tool_request("verify", {"assertions": [{"kind": "row_count_leq", "value": 10}], "version": None}),
+        mode="review",
+    )
+    assert verified["ok"] is True
+    request = export_dataset_request(str(tmp_path / "published" / "cleaned.csv"))
+
+    code, denied, _ = run_bridge(monkeypatch, workspace, request, mode="review")
+    assert code == 0
+    assert denied["ok"] is False
+    assert denied["error"]["code"] == "host_action_not_allowed"
+
+    code, exported, _ = run_bridge(monkeypatch, workspace, request, mode="review", allow_host_actions=True)
+    assert code == 0
+    assert exported["ok"] is True
+    result = exported["result"]
+    assert result["export_kind"] == "transport"
+    assert Path(result["path"]).read_text(encoding="utf-8") == CSV_TEXT
+    assert Path(result["report_path"]).is_file()
+
+    code, model_attempt, _ = run_bridge(
+        monkeypatch,
+        workspace,
+        tool_request("export_dataset", {"output": str(tmp_path / "model.csv")}),
         mode="review",
         allow_host_actions=True,
     )

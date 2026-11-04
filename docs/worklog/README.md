@@ -7,7 +7,7 @@
 - 一天一个文件：`YYYY-MM-DD.md`。
 - 只写事实、决定、证据和下一步；不写过程性闲聊。
 - 已发生的结论不要回头改写；更正时追加一条“更正”，保留原记录。
-- 同一事实只保留一个权威位置：架构结论进 `docs/architecture/`，决策进 `docs/operations/open-decisions.md`，日志只留指针。
+- 同一事实只保留一个权威位置：架构结论进 `docs/architecture/`，已拍板的决定进 `docs/operations/decisions.md`，未决的进 `docs/operations/open-decisions.md`，日志只留指针。
 - 命令、版本号、提交号、测试数量要写具体，方便复现。
 
 ## 适合出现在这里的内容

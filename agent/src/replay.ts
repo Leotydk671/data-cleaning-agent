@@ -479,12 +479,17 @@ function expectedQuestionResult(start: StartRecord, events: AuditRecord[]): AskU
         question_id: questionId,
       });
     }
+    const recorded = related
+      .filter((record) => stringValue(record.type) === "question.decision_recorded")
+      .at(-1);
+    const decisionId = recorded ? stringValue(recorded.decision_id) : null;
     return {
       question_id: questionId,
       answer,
       choice: index !== null && label !== null ? { index, label } : null,
       source: "user",
       approval: false,
+      ...(decisionId ? { decision_id: decisionId } : {}),
     };
   }
   if (defaulted) {
