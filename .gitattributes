@@ -8,3 +8,8 @@
 *.png binary
 *.jpg binary
 *.zip binary
+
+# Preserve the bytes of dataset inputs and exported tables for SHA-256 verification.
+evaluation-data/data/** -text -whitespace linguist-vendored
+course-submission/**/*.csv -text -whitespace linguist-generated
+evaluation-data/scripts/*.py -text whitespace=cr-at-eol

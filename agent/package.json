@@ -6,12 +6,17 @@
   "scripts": {
     "test": "node --test \"test/**/*.test.ts\"",
     "probe": "node probe/probe.mjs",
-    "replay": "node src/replay-cli.ts"
+    "replay": "node src/replay-cli.ts",
+    "postinstall": "patch-package"
   },
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.4.0"
+    "@earendil-works/pi-coding-agent": "1.4.0",
+    "@earendil-works/pi-tui": "1.4.0"
   },
   "engines": {
     "node": ">=22.18"
+  },
+  "devDependencies": {
+    "patch-package": "^8.0.1"
   }
 }

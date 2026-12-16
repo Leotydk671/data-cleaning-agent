@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$title</title>
+<style>
+  :root { color-scheme: light; font: 16px/1.55 "Segoe UI", "Microsoft YaHei UI", sans-serif; color: #18283b; background: #f3f6fa; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  header { color: #fff; background: #172a43; }
+  header > div, main { max-width: 1190px; margin: auto; padding-inline: 32px; }
+  header > div { padding-block: 33px 41px; }
+  .project { color: #a9c1df; font-size: 13px; letter-spacing: .06em; }
+  h1 { margin: 7px 0 9px; font-size: clamp(27px, 4vw, 40px); line-height: 1.2; }
+  h2 { margin: 0 0 13px; font-size: 21px; }
+  p { margin: 8px 0; }
+  .context { color: #e2eaf5; max-width: 850px; }
+  main { padding-block: 20px 40px; }
+  section { background: #fff; margin-bottom: 16px; padding: 19px 22px; border: 1px solid #dbe4ee; border-radius: 11px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .cards > div { padding: 13px 16px; background: white; border: 1px solid #dbe4ee; border-radius: 10px; }
+  .cards span { display: block; color: #455a73; font-size: 13px; }
+  .cards strong { font-size: 28px; font-variant-numeric: tabular-nums; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; text-align: left; width: 100%; font-variant-numeric: tabular-nums; font-size: 14px; }
+  th, td { border-bottom: 1px solid #e5ebf2; padding: 6px 10px; }
+  th { background: #edf2f8; }
+  .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; align-items: start; }
+  figure { margin: 0; border: 1px solid #e5ebf2; border-radius: 8px; overflow: hidden; background: white; }
+  img { width: 100%; display: block; }
+  figcaption { padding: 7px 12px 10px; color: #455a73; font-size: 13px; }
+  details { margin-top: 12px; }
+  summary { color: #285481; cursor: pointer; }
+  summary + .scroll { margin-top: 8px; }
+  footer { color: #455a73; font-size: 13px; overflow-wrap: anywhere; }
+  @media (max-width: 720px) { header > div, main { padding-inline: 14px; } .charts { grid-template-columns: 1fr; } }
+  @media print { :root { background: #fff; } header { color: #18283b; background: #fff; } .project, .context { color: #455a73; } figure, tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<header><div><div class="project">数据质量智能体</div><h1>$title</h1><p class="context">$context</p></div></header>
+<main>
+  <div class="cards">$cards</div>
+  <section><h2>全表质量概览</h2>$summary</section>
+  <section><h2>统计图</h2><div class="charts">$figures</div></section>
+  <section><h2>字段诊断与样例</h2>$fields</section>
+  <section><h2>建议优先检查的事项</h2>$follow_up</section>
+  $audit
+  <section>
+    <h2>指标口径</h2>
+    <p>空白计入空串、纯空白和空值。缺失率另计内核词表中的独立缺失标记，分母是业务单元格数。带后缀的缺失标记单独计数；若位于数值列且无法解析，会同时计入解析失败。数值解析率使用非空、非独立缺失标记作为分母，仅有限实数计为成功。</p>
+    <p>完全重复率按全业务列相同的冗余行数除以总行数。放大副本和 MAD 统计候选由现有检测器给出。候选计数随可解析覆盖范围变化，可用于定位问题。净改写按共有行号和共有列逐格比较。</p>
+  </section>
+  <footer><p>输入来源 $source · SHA-256 $sha</p><p>版本 $versions · 数值分析列 $numeric</p></footer>
+</main>
+</body>
+</html>

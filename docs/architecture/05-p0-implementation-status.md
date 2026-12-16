@@ -24,7 +24,7 @@ Python 安全内核、Pi 宿主桥和最薄智能体 CLI 已经可以完成“�
 6. `verify()` 对当前版本或指定版本做结构化断言；
 7. `dq init/status/propose/diff/approve/commit/verify` 走 worker JSON 请求路径；`approve` 只接受 TTY 并要求输入预览哈希前缀；
 8. `agent/src/cli.ts` 把 Pi、5 个领域工具 + `ask_user`、`host_approve_commit`、`host_export_preview_diff`、`host_status` 和 `host_revert` 接成人类对话壳；模型只调用 `propose_plan`，审批后由宿主直接提交；Python 生成 `approval_view`（宿主）和 `model_view`（模型），Node 只负责短卡片渲染和命令状态机；模型只收到白名单精简视图，Node 在提交前按白名单重建并校验，看不到完整审批摘要和逐步 diff；前缀输错最多重试 3 次，批准时仍把完整哈希和 view 摘要哈希交给 Python 校验；`/revert` 只处理人类命令；
-9. 当前测试基线为 Python **257 passed / 1 skipped**、Node **85 passed**；`a2-run-04` 日志记录使用 `xteristic/claude-opus-5-5`，已完成一次方案 A 真人审批；该 provider 此前出现过 502，当前可用性以运行日志为准；A2 三次真人运行的结论与已知问题见 [`../worklog/2026-11-03.md`](../worklog/2026-11-03.md)；
+9. 当前测试基线为 Python **268 passed / 1 skipped**、Node **89 passed**（pilot 01 整改后；P2 报告口径已加入）；`a2-run-04` 日志记录使用 `xteristic/claude-opus-5-5`，已完成一次方案 A 真人审批；该 provider 此前出现过 502，当前可用性以运行日志为准；A2 三次真人运行的结论与已知问题见 [`../worklog/2026-11-03.md`](../worklog/2026-11-03.md)；
 10. `ask_user` 已升级为结构化澄清请求：问题带 `kind/reason/checked/options/default/blocking`，宿主校验并写 `question.*` 事件，`decisions.md` 由日志派生；回答仍不生成审批 token。详见 [`08-clarification-requests.md`](08-clarification-requests.md)。
 11. 已有最小 replay：`agent/src/replay.ts` 从 JSONL 重放工具轨迹，按 `tool_call_id` 配对、核对参数哈希和结果、从 `question.*` 重建 `ask_user` 回答、遇到 `approval.commit`/`host.revert` 停止；报告区分 `verified` 和 `unverified`。详见 [`09-replay-and-evidence.md`](09-replay-and-evidence.md)。
 12. `detect` 已接入 MAD 统计离群候选：默认 `k = 3.5`，只产生候选和检测器边界；覆盖候选格的 `set_cell` / `fill_constant` 必须引用宿主记录的用户结构化决定，否则拒绝。细节见 [`11-operator-contract-v2.md`](11-operator-contract-v2.md) §3.7.1 和 `tests/test_outliers.py`。
@@ -77,7 +77,7 @@ python -m compileall -q src tests
 python -m pytest -q
 ```
 
-最近一次结果：**257 passed / 1 skipped**（1 条全量 Adult 对拍在缺少数据组包时跳过；覆盖 P1a/P1b、patch、MAD、KNN 等）。Node 侧另有 **85 passed**，由 `agent` 目录的 `npm test` 运行。
+最近一次结果：**268 passed / 1 skipped**（1 条全量 Adult 对拍在缺少数据组包时跳过；覆盖 P1a/P1b、patch、MAD、KNN、列合同/残差审计/引擎回填等）。Node 侧另有 **88 passed**，由 `agent` 目录的 `npm test` 运行。pilot 01 的失败证据与整改见 [`../evaluation/05-shadow-remediation.md`](../evaluation/05-shadow-remediation.md)。
 
 ## 4. 仍然没有封住的风险
 

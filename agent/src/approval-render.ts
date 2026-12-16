@@ -66,6 +66,15 @@ export interface ApprovalView {
     evidence_ids: string[];
     evidence_status: EvidenceStatus;
     evidence_kinds: string[];
+    postcondition_ok?: boolean | null;
+  }>;
+  residual_total?: number;
+  residuals?: Array<{
+    column: string;
+    type: string | null;
+    residual_count: number;
+    parse_rate: number;
+    samples: string[];
   }>;
   steps_omitted: number;
   changes: {
@@ -261,6 +270,28 @@ export function parseApprovalView(raw: unknown): ApprovalView | null {
   if (typeof target.kind !== "string" || typeof target.dataset_id !== "string" ||
       typeof target.base_version !== "string" || typeof target.writes_to !== "string") return null;
   if (typeof diffRef.kind !== "string" || typeof diffRef.run_id !== "string") return null;
+  let residuals: ApprovalView["residuals"] = [];
+  if (body.residuals !== undefined) {
+    const raw = body.residuals;
+    if (!Array.isArray(raw)) return null;
+    residuals = [];
+    for (const item of raw) {
+      const row = record(item);
+      if (!row || typeof row.column !== "string") return null;
+      const count = integer(row.residual_count);
+      const rate = typeof row.parse_rate === "number" && Number.isFinite(row.parse_rate) ? row.parse_rate : 0;
+      if (count === null) return null;
+      residuals.push({
+        column: row.column,
+        type: typeof row.type === "string" ? row.type : null,
+        residual_count: count,
+        parse_rate: rate,
+        samples: stringArray(row.samples) ?? [],
+      });
+    }
+  }
+  const residualTotal = body.residual_total === undefined ? 0 : integer(body.residual_total);
+  if (residualTotal === null) return null;
 
   return {
     schema_version: 1,
@@ -300,6 +331,9 @@ export function parseApprovalView(raw: unknown): ApprovalView | null {
     semantic_commitments: commitments,
     semantic_commitments_omitted: commitmentsOmitted,
     unexpressible,
+    ...(body.residual_total !== undefined || body.residuals !== undefined
+      ? { residual_total: residualTotal, residuals }
+      : {}),
     diff_ref: { kind: diffRef.kind, run_id: diffRef.run_id },
   };
 }
@@ -499,6 +533,18 @@ export function renderApprovalCard(
       impact.added_columns.length ? `新增列 ${impact.added_columns.length + impact.added_columns_omitted}` : "",
     ].filter(Boolean).join("  ");
     lines.push(`结构  ${structural}`);
+  }
+  if ((view.residual_total ?? 0) > 0) {
+    lines.push(rule(width));
+    lines.push(`残差 ${view.residual_total} 个单元格仍无法按列合同读出（导出前必须显式豁免）`);
+    for (const row of (view.residuals ?? []).slice(0, 5)) {
+      const samples = row.samples.length ? `  例：${row.samples.map(sanitize).join("、")}` : "";
+      lines.push(...wrap(
+        `- ${dataLabel(row.column)}（${row.type ?? "?"}）残差 ${row.residual_count}，可解析率 ${(row.parse_rate * 100).toFixed(1)}%${samples}`,
+        width - 2,
+        "  ",
+      ));
+    }
   }
   const commitments = view.semantic_commitments ?? [];
   const assumptions = view.assumptions ?? [];

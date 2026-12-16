@@ -58,6 +58,7 @@ OPS: dict[str, OpSpec] = {
     "normalize_text": OpSpec("R1"),
     "parse_datetime": OpSpec("R1", ("date_format_analysis",), semantic=True),
     "map_categories": OpSpec("R2", ("category_distribution_analysis",), semantic=True),
+    "canonicalize_categories": OpSpec("R2", ("category_distribution_analysis",), semantic=True),
     "convert_unit": OpSpec("R2", ("unit_analysis",), semantic=True),
     "fill_constant": OpSpec("R3"),
     "set_cell": OpSpec("R3"),
@@ -78,6 +79,7 @@ PARAM_KEYS: dict[str, set[str]] = {
     "normalize_text": {"column", "operations"},
     "parse_datetime": {"column", "format", "timezone"},
     "map_categories": {"column", "mapping", "unmapped"},
+    "canonicalize_categories": {"column"},
     "convert_unit": {"column", "factor", "offset", "output_scale"},
     "handle_outliers": {"column", "method", "threshold", "action"},
     "drop_duplicates": {"keys", "keep"},
@@ -214,7 +216,7 @@ def validate_params(op: str, params: Any) -> dict[str, Any]:
         fail("invalid_params", "params must be an object")
     require_exact_keys(params, PARAM_KEYS[op], f"params for {op}")
     normalized = dict(params)
-    if op in {"cast_type", "standardize_missing", "normalize_text", "parse_datetime", "map_categories", "convert_unit", "handle_outliers", "fill_constant", "set_cell", "drop_column", "impute_knn"}:
+    if op in {"cast_type", "standardize_missing", "normalize_text", "parse_datetime", "map_categories", "canonicalize_categories", "convert_unit", "handle_outliers", "fill_constant", "set_cell", "drop_column", "impute_knn"}:
         normalized["column"] = validate_identifier(params.get("column"), "params.column")
     if op == "cast_type":
         if params.get("to") not in {"string", "int64", "decimal", "boolean", "datetime"}:

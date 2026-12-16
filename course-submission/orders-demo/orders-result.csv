@@ -1,0 +1,6 @@
+﻿order_id,customer_name,email,order_date,country,status
+A001,  Alice Chen  ,alice@example.com,2026-01-05,US,active
+A002,Bob Li,bob@example.com,2026-01-06,USA, Active 
+A003,  Carla Gomez,carla@example.com,2026-01-07,United States,ACTIVE
+A004,Dan Wu,dan@example.com,2026-01-08,US,active
+A005,Eve Park,eve@example.com,2026-01-09,USA,Active

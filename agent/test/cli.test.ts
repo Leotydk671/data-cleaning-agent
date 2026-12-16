@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { join } from "node:path";
 import { CliEofError, parseCliArgs, runCli } from "../src/cli.ts";
 import { TOOL_NAMES } from "../src/manifest.ts";
-import { bridgeFor, makeWorkspace, pythonPath, setCellPlan, tempRoot } from "./helpers.ts";
+import { bridgeFor, makeWorkspace, pythonPath, repoRoot, setCellPlan, tempRoot } from "./helpers.ts";
 
 class MemoryWriter {
   #chunks: string[] = [];
@@ -24,33 +24,43 @@ function scriptedIO(answers: Answer[], isTTY = true) {
   const stdout = new MemoryWriter();
   const stderr = new MemoryWriter();
   let index = 0;
+  let reading = false;
   const io = {
     stdout,
     stderr,
     isTTY,
     async readLine(prompt: string): Promise<string> {
       if (!isTTY) throw new Error("readLine must not be called without a TTY");
-      stdout.write(prompt);
-      if (index >= answers.length) throw new CliEofError();
-      const answer = answers[index];
-      index += 1;
-      const value = typeof answer === "function" ? answer(prompt, stdout.text()) : answer;
-      stdout.write(value + "\n");
-      return value;
+      if (reading) throw new Error("readLine called while another prompt is still open");
+      reading = true;
+      try {
+        stdout.write(prompt);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        if (index >= answers.length) throw new CliEofError();
+        const answer = answers[index];
+        index += 1;
+        const value = typeof answer === "function" ? answer(prompt, stdout.text()) : answer;
+        stdout.write(value + "\n");
+        return value;
+      } finally {
+        reading = false;
+      }
     },
     close() {},
   };
   return { io: io as any, stdout, stderr };
 }
 
-function sse(res, delta, finish = null) {
-  res.write("data: " + JSON.stringify({
+function sse(res, delta, finish = null, usage = null) {
+  const payload = {
     id: "chatcmpl-cli",
     object: "chat.completion.chunk",
     created: 0,
     model: "mock-1",
     choices: [{ index: 0, delta, finish_reason: finish }],
-  }) + "\n\n");
+  };
+  if (usage) payload.usage = usage;
+  res.write("data: " + JSON.stringify(payload) + "\n\n");
 }
 
 function lastToolPayload(messages) {
@@ -61,6 +71,7 @@ function lastToolPayload(messages) {
     const payload = JSON.parse(content);
     if (payload && payload.host_action) return { kind: "applied", payload };
     if (payload && Array.isArray(payload.sample)) return { kind: "inspect", payload };
+    if (payload && Array.isArray(payload.results)) return { kind: "verified", payload };
     if (payload && typeof payload.proposal_id === "string" && typeof payload.preview_hash === "string") {
       return { kind: "propose", payload };
     }
@@ -75,6 +86,27 @@ function lastToolPayload(messages) {
 
 function nextToolCall(kind, payload, scenario = "normal") {
   if (kind === "start") {
+    if (scenario === "parallel_ask") {
+      return [1, 2, 3].map((number) => ({
+        id: `call_cli_ask_${number}`,
+        type: "function",
+        function: {
+          name: "ask_user",
+          arguments: JSON.stringify({
+            kind: "preference",
+            question: `Parallel question ${number}?`,
+            reason: `Synthetic parallel prompt ${number} for the host queue regression test.`,
+            checked: [],
+            options: [
+              { label: "first", effect: "Choose the first option", recommended: true, writes: true },
+              { label: "second", effect: "Choose the second option", writes: true },
+            ],
+            default: "keep_as_is",
+            blocking: false,
+          }),
+        },
+      }));
+    }
     if (scenario === "ask") {
       return {
         id: "call_cli_ask",
@@ -117,8 +149,9 @@ function nextToolCall(kind, payload, scenario = "normal") {
   return null;
 }
 
-function startScriptedModel(scenario = "normal") {
+function startScriptedModel(scenario = "normal", chooseToolCall = nextToolCall) {
   const requests: any[] = [];
+  let requestCount = 0;
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
@@ -129,8 +162,17 @@ function startScriptedModel(scenario = "normal") {
       }
       const payload = JSON.parse(body);
       requests.push(payload);
+      requestCount += 1;
+      if (scenario === "flaky" && requestCount === 1) {
+        res.writeHead(529, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          error: { message: "gateway overload", type: "upstream_error" },
+        }));
+        return;
+      }
       const state = lastToolPayload(payload.messages || []);
-      const call = nextToolCall(state.kind, state.payload, scenario);
+      const selected = chooseToolCall(state.kind, state.payload, scenario);
+      const calls = Array.isArray(selected) ? selected : selected ? [selected] : [];
       if (payload.stream === false) {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({
@@ -140,10 +182,10 @@ function startScriptedModel(scenario = "normal") {
           model: "mock-1",
           choices: [{
             index: 0,
-            message: call
-              ? { role: "assistant", content: null, tool_calls: [call] }
+            message: calls.length
+              ? { role: "assistant", content: null, tool_calls: calls }
               : { role: "assistant", content: state.kind === "error" ? "Stopped after rejection." : "Done." },
-            finish_reason: call ? "tool_calls" : "stop",
+            finish_reason: calls.length ? "tool_calls" : "stop",
           }],
           usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
         }));
@@ -154,12 +196,16 @@ function startScriptedModel(scenario = "normal") {
         "cache-control": "no-cache",
         connection: "keep-alive",
       });
-      if (call) {
-        sse(res, { role: "assistant", content: null, tool_calls: [{ index: 0, ...call }] });
-        sse(res, {}, "tool_calls");
+      if (calls.length) {
+        sse(res, {
+          role: "assistant",
+          content: null,
+          tool_calls: calls.map((call, index) => ({ index, ...call })),
+        });
+        sse(res, {}, "tool_calls", { prompt_tokens: 11, completion_tokens: 3, total_tokens: 14 });
       } else {
         sse(res, { role: "assistant", content: state.kind === "error" ? "Stopped after rejection." : "Done." });
-        sse(res, {}, "stop");
+        sse(res, {}, "stop", { prompt_tokens: 11, completion_tokens: 3, total_tokens: 14 });
       }
       res.write("data: [DONE]\n\n");
       res.end();
@@ -193,6 +239,9 @@ function makeAgentDir(t, port: number): string {
     },
   }), "utf8");
   writeFileSync(join(agentDir, "auth.json"), "{}\n", "utf8");
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({
+    retry: { enabled: true, maxRetries: 3, baseDelayMs: 10 },
+  }), "utf8");
   return agentDir;
 }
 
@@ -222,7 +271,7 @@ function lastToolResult(requests: any[]): any {
 }
 
 const approveWithShownPrefix: Answer = (_prompt, output) => {
-  const match = /preview_hash ([0-9a-f]{6})/.exec(output);
+  const match = [...output.matchAll(/preview_hash ([0-9a-f]{6})/g)].at(-1);
   assert.ok(match, "approval card must show the hash prefix: " + output);
   return match[1];
 };
@@ -262,6 +311,75 @@ test("rejecting the proposal leaves HEAD and the version store unchanged", async
   assert.equal(rejected.approval_view, undefined);
   assert.equal(rejected.model_view, undefined);
   assert.match(auditText(workspace), /"decision":"rejected"/);
+});
+
+test("order demo rejects a name change, then commits and verifies email cleanup", async (t) => {
+  const source = readFileSync(join(repoRoot, "tests/fixtures/a2-small.csv"), "utf8");
+  const { workspace, head } = makeWorkspace(t, source);
+  const bridge = bridgeFor(workspace);
+  const inspectArgs = { columns: null, limit: 5 };
+  const before = await bridge.callTool("inspect", inspectArgs);
+  const emailStep = {
+    step_id: "email_only",
+    op: "normalize_text",
+    params: { column: "email", operations: ["strip", "casefold"] },
+    scope: { kind: "all" },
+  };
+  const nameStep = {
+    ...emailStep,
+    step_id: "change_name_case",
+    params: { column: "customer_name", operations: ["casefold"] },
+  };
+  const mock = await startScriptedModel("normal", (kind, payload) => {
+    if (kind === "start") return nextToolCall(kind, payload);
+    if (kind === "inspect" || (kind === "applied" && payload.host_action.decision === "rejected")) {
+      const steps = kind === "inspect" ? [emailStep, nameStep] : [emailStep];
+      return {
+        id: kind === "inspect" ? "call_demo_first" : "call_demo_revised",
+        type: "function",
+        function: {
+          name: "propose_plan",
+          arguments: JSON.stringify({ plan: { plan_version: 1, base_version: head, steps } }),
+        },
+      };
+    }
+    if (kind === "applied" && payload.host_action.committed) {
+      return {
+        id: "call_demo_verify",
+        type: "function",
+        function: {
+          name: "verify",
+          arguments: JSON.stringify({
+            version: payload.host_action.commit.version,
+            assertions: [{ kind: "row_delta_eq", value: 0 }],
+          }),
+        },
+      };
+    }
+    return null;
+  });
+  t.after(() => mock.server.close());
+  const agentDir = makeAgentDir(t, mock.port);
+  const { io, stdout, stderr } = scriptedIO(["n", approveWithShownPrefix]);
+  const task = "Only trim and lowercase email. Keep all other values unchanged.";
+  const code = await runCli(cliArgs(workspace, agentDir, ["--once", "--task", task]), { io });
+
+  assert.equal(code, 0, stdout.text() + stderr.text());
+  assert.match(stdout.text(), /已拒绝[\s\S]*已提交/);
+  const records = auditText(workspace).trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(
+    records.filter((record) => record.type === "approval.decision").map((record) => record.decision),
+    ["rejected", "approved"],
+  );
+  assert.equal(records.filter((record) => record.type === "approval.commit").length, 1);
+  assert.equal(lastToolResult(mock.requests).ok, true, "the post-commit verification must pass");
+  const after = await bridge.callTool("inspect", inspectArgs);
+  assert.equal(after.sample.length, 5);
+  assert.deepEqual(
+    after.sample,
+    before.sample.map((row) => ({ ...row, email: row.email.trim().toLowerCase() })),
+  );
+  assert.equal(before.sample.filter((row, index) => row.email !== after.sample[index].email).length, 2);
 });
 
 test("three wrong hash prefixes reject without committing", async (t) => {
@@ -331,6 +449,12 @@ test("approval commits, then the human /revert command restores HEAD", async (t)
     records.filter((record) => record.type === "assistant.message" && record.text === "clean the note column").length,
     0,
   );
+  const usage = records.find((record) => record.type === "model.usage");
+  assert.ok(usage, "CLI must record model.usage on assistant message_end");
+  assert.equal(usage.available, true);
+  assert.equal(usage.input, 11);
+  assert.equal(usage.output, 3);
+  assert.equal(usage.total_tokens, 14);
 });
 test("d exports a verified diff and only prints the path", async (t) => {
   const { workspace } = makeWorkspace(t);
@@ -471,8 +595,43 @@ test("ask_user renders a structured card, records the answer and never approves"
   assert.equal(decisions.length, 1);
   const decisionsText = readFileSync(join(directory, decisions[0]), "utf8");
   assert.match(decisionsText, /## Q1 · 偏好 · 非阻塞/);
+  assert.match(decisionsText, /N\/A should be treated as missing or as a known category\?/);
   assert.match(decisionsText, /决定：\*\*1\. missing\*\*/);
   assert.match(decisionsText, /知情记录：看过理由、看过影响/);
+});
+
+test("parallel ask_user calls are queued so every prompt gets its own answer", { timeout: 10000 }, async (t) => {
+  const { workspace } = makeWorkspace(t);
+  const fake = await startScriptedModel("parallel_ask");
+  t.after(() => fake.server.close());
+  const agentDir = makeAgentDir(t, fake.port);
+  const { io, stdout } = scriptedIO(["1", "2", "1"]);
+
+  const code = await runCli(cliArgs(workspace, agentDir, ["check the data"]), { io });
+  assert.equal(code, 0, stdout.text());
+  const text = stdout.text();
+  assert.equal((text.match(/\[主动澄清\]/g) || []).length, 3);
+
+  const records = auditText(workspace).trim().split("\n").map((line) => JSON.parse(line));
+  const asked = records.filter((record) => record.type === "question.asked");
+  const answered = records.filter((record) => record.type === "question.answered");
+  assert.equal(asked.length, 3);
+  assert.equal(answered.length, 3);
+  assert.deepEqual(
+    answered.map((record) => record.question_id),
+    asked.map((record) => record.question_id),
+  );
+  assert.deepEqual(answered.map((record) => record.choice_index), [1, 2, 1]);
+  assert.deepEqual(
+    records
+      .filter((record) => record.type === "question.asked" || record.type === "question.answered")
+      .map((record) => record.type),
+    [
+      "question.asked", "question.answered",
+      "question.asked", "question.answered",
+      "question.asked", "question.answered",
+    ],
+  );
 });
 
 test("--max-questions is configurable and bounded", () => {
@@ -501,4 +660,44 @@ test("an empty answer adopts the conservative default and records it as such", a
   const decisions = readdirSync(directory).filter((name) => name.endsWith(".decisions.md"));
   const decisionsText = readFileSync(join(directory, decisions[0]), "utf8");
   assert.match(decisionsText, /这是默认值，不是用户确认/);
+});
+
+test("a retry that succeeds is audited as recovered, not as a failed turn", async (t) => {
+  const { workspace } = makeWorkspace(t);
+  const mock = await startScriptedModel("flaky");
+  t.after(() => mock.server.close());
+  const agentDir = makeAgentDir(t, mock.port);
+  const { io, stdout, stderr } = scriptedIO(["n"]);
+
+  const code = await runCli(cliArgs(workspace, agentDir, ["--once", "--task", "clean the note column"]), { io });
+
+  assert.equal(code, 0, stdout.text() + stderr.text());
+  const records = auditText(workspace).trim().split("\n").map((line) => JSON.parse(line));
+  const retryStart = records.find((record) => record.type === "pi.auto_retry_start");
+  assert.ok(retryStart, "retry must be recorded");
+  assert.equal(retryStart.attempt, 1);
+  assert.equal(retryStart.maxAttempts, 3);
+  assert.equal(typeof retryStart.delayMs, "number");
+  assert.match(retryStart.errorMessage, /529/);
+  const retryEnd = records.find((record) => record.type === "pi.auto_retry_end");
+  assert.ok(retryEnd, "retry end must be recorded");
+  assert.equal(retryEnd.success, true);
+  const turnStarts = records.filter((record) => record.type === "pi.turn_start");
+  assert.ok(turnStarts.length >= 2, "each model attempt must start a new turn window");
+  const retryIndex = records.findIndex((record) => record.type === "pi.auto_retry_start");
+  const lastTurnBeforeRetry = records
+    .map((record, index) => ({ record, index }))
+    .filter((item) => item.record.type === "pi.turn_start" && item.index < retryIndex)
+    .at(-1);
+  assert.ok(lastTurnBeforeRetry, "the failed turn must have a turn_start boundary");
+  assert.ok(
+    records.some((record, index) => record.type === "pi.turn_start" && index > retryIndex),
+    "the retried attempt must start a new turn window",
+  );
+  const recovered = records.find((record) => record.type === "pi.retry_recovered");
+  assert.ok(recovered, "recovered retry must be recorded");
+  assert.equal(recovered.attempts, 1);
+  assert.equal(recovered.model_projection, "pi_omitted_failed_attempt");
+  assert.equal(records.some((record) => record.type === "agent.error"), false);
+  assert.match(stderr.text(), /重试 1\/3/);
 });

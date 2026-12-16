@@ -52,6 +52,7 @@ import {
   renderRisk,
   renderWhy,
   validateRequest,
+  type AskUserOption,
   type AskUserRequest,
   type AskUserResult,
   type AuditRecord,
@@ -60,6 +61,35 @@ import {
   type ToolCallFact,
 } from "./question.ts";
 import { clipAudit, displayJson, isClippedAudit, sha256Json } from "./audit-format.ts";
+import { CliEofError, CliUsageError } from "./cli-errors.ts";
+import { createRichTerminalIO } from "./terminal-ui.ts";
+import type { CliPresenter } from "./terminal-render.ts";
+
+export { CliEofError, CliUsageError } from "./cli-errors.ts";
+
+function numberValue(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+/** Render an engine-computed estimate; the model never supplies these counts. */
+function describeEstimate(estimate: Record<string, unknown>): string {
+  const before = numberValue(estimate.rows_before);
+  const after = numberValue(estimate.rows_after);
+  if (estimate.kind === "drop_duplicates") {
+    return (
+      "预计删除 " + numberValue(estimate.rows_to_remove) + " 行，" +
+      before + " → " + after + " 行（重复组 " + numberValue(estimate.duplicate_groups) +
+      "，涉及 " + numberValue(estimate.duplicate_rows) + " 行；引擎按当前版本计算）"
+    );
+  }
+  if (estimate.kind === "rows_matching") {
+    return (
+      "预计影响 " + numberValue(estimate.matched_rows) + " 行，" +
+      before + " → " + after + " 行（引擎按当前版本计算）"
+    );
+  }
+  return "引擎已计算影响行数";
+}
 
 const HELP = `dq 数据质量智能体（最薄 CLI）
 
@@ -97,25 +127,13 @@ export interface CliIO {
   isTTY: boolean;
   readLine(prompt: string): Promise<string>;
   close(): void;
+  presenter?: CliPresenter;
+  handleSigint?(): void;
 }
 
 export interface CliDependencies {
   io?: CliIO;
   env?: NodeJS.ProcessEnv;
-}
-
-export class CliEofError extends Error {
-  constructor() {
-    super("terminal input ended");
-    this.name = "CliEofError";
-  }
-}
-
-export class CliUsageError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "CliUsageError";
-  }
 }
 
 interface CliOptions {
@@ -361,6 +379,47 @@ function messageText(message: unknown): string {
     .join("");
 }
 
+function usageSnapshot(message: unknown): Record<string, unknown> {
+  const body = objectValue(message);
+  const usage = objectValue(body?.usage);
+  if (!usage) {
+    return {
+      available: false,
+      input: null,
+      output: null,
+      cache_read: null,
+      cache_write: null,
+      reasoning: null,
+      total_tokens: null,
+      provider: stringValue(body?.provider),
+      model: stringValue(body?.model),
+      response_id: stringValue(body?.responseId),
+    };
+  }
+  const input = integerValue(usage.input);
+  const output = integerValue(usage.output);
+  const cacheRead = integerValue(usage.cacheRead);
+  const cacheWrite = integerValue(usage.cacheWrite);
+  const reportedTotal = integerValue(usage.totalTokens);
+  const total = reportedTotal ?? (
+    input !== null || output !== null
+      ? (input ?? 0) + (output ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0)
+      : null
+  );
+  return {
+    available: [input, output, total].some((value) => value !== null && value > 0),
+    input: input ?? null,
+    output: output ?? null,
+    cache_read: cacheRead ?? null,
+    cache_write: cacheWrite ?? null,
+    reasoning: integerValue(usage.reasoning) ?? null,
+    total_tokens: total ?? null,
+    provider: stringValue(body?.provider),
+    model: stringValue(body?.model),
+    response_id: stringValue(body?.responseId),
+  };
+}
+
 function escapeUnsafeText(value: string): string {
   return value
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, (character) => {
@@ -516,6 +575,7 @@ function terminalColumns(io: CliIO): number {
 class HostPolicyBackend implements DqToolBackend {
   #inner: DqToolBackend;
   #bridge: PythonBridge;
+  #verifyStats: { ok: number; failed: number; columns: Set<string> } = { ok: 0, failed: 0, columns: new Set() };
   #io: CliIO;
   #audit: AuditLog;
   #toolCalls = new Map<string, ToolCallFact>();
@@ -524,6 +584,7 @@ class HostPolicyBackend implements DqToolBackend {
   #activeQuestionId: string | null = null;
   #maxQuestions: number;
   #labels: EvidenceLabels;
+  #interactiveTail: Promise<void> = Promise.resolve();
 
   constructor(
     inner: DqToolBackend,
@@ -539,6 +600,12 @@ class HostPolicyBackend implements DqToolBackend {
     this.#audit = audit;
     this.#maxQuestions = maxQuestions;
     this.#labels = labels;
+  }
+
+  #interactive<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.#interactiveTail.then(work, work);
+    this.#interactiveTail = next.then(() => undefined, () => undefined);
+    return next;
   }
 
   async callTool(tool: ToolName, args: Record<string, unknown>, options: ToolCallContext = {}): Promise<unknown> {
@@ -558,7 +625,10 @@ class HostPolicyBackend implements DqToolBackend {
       targets,
     });
     try {
-      const result = await this.#callToolInner(tool, args, options);
+      const result = tool === "propose_plan"
+        ? await this.#interactive(() => this.#callToolInner(tool, args, options))
+        : await this.#callToolInner(tool, args, options);
+      if (tool === "verify") this.#recordVerify(result);
       this.#audit.write("tool.result", {
         tool_call_id: toolCallId,
         tool,
@@ -578,6 +648,47 @@ class HostPolicyBackend implements DqToolBackend {
       });
       throw error;
     }
+  }
+
+  #recordVerify(result: unknown): void {
+    const body = objectValue(result);
+    if (!body) return;
+    const results = Array.isArray(body.results) ? body.results : [];
+    for (const item of results) {
+      const row = objectValue(item);
+      if (!row) continue;
+      if (row.ok === true) {
+        this.#verifyStats.ok += 1;
+        if (Array.isArray(row.columns)) {
+          for (const column of row.columns) {
+            if (typeof column === "string") this.#verifyStats.columns.add(column);
+          }
+        }
+      } else {
+        this.#verifyStats.failed += 1;
+      }
+    }
+  }
+
+  /**
+   * Host-side claim check. This never rewrites the model's text; it appends a
+   * note the human can see, because a claim of "everything was removed" is
+   * only as good as the assertion behind it.
+   */
+  claimWarnings(text: string): string[] {
+    const universal = /(所有|全部|均已|已全部|每一列|每一行|完全修复|完全清除|every column|all columns|all cells|fully repaired|problem-free)/i.test(text);
+    const modelling = /(适合建模|可直接用于建模|ready for modell?ing|suitable for modell?ing)/i.test(text);
+    const warnings: string[] = [];
+    if (universal && this.#verifyStats.ok === 0) {
+      warnings.push("正文含全称结论，但本次会话没有任何通过的 verify 断言支撑它。");
+    }
+    if (universal && this.#verifyStats.failed > 0) {
+      warnings.push("正文含全称结论，但本次会话存在失败的 verify 断言。");
+    }
+    if (modelling) {
+      warnings.push("正文称数据适合建模，但本次会话没有跑任何下游建模评测。");
+    }
+    return warnings;
   }
 
   async #callToolInner(tool: ToolName, args: Record<string, unknown>, options: ToolCallContext = {}): Promise<unknown> {
@@ -668,10 +779,15 @@ class HostPolicyBackend implements DqToolBackend {
   }
 
   async askUser(raw: AskUserRequest, options: ToolCallContext = {}): Promise<AskUserResult> {
-    const request = validateRequest(raw, {
+    return await this.#interactive(() => this.#askUserInner(raw, options));
+  }
+
+  async #askUserInner(raw: AskUserRequest, options: ToolCallContext = {}): Promise<AskUserResult> {
+    const validated = validateRequest(raw, {
       toolCalls: this.#toolCalls,
       questionIndex: this.#questionIndex + 1,
     });
+    const request = await this.#resolveEffects(validated);
     if (!request.blocking && this.#questionIndex >= this.#maxQuestions) {
       this.#audit.write("question.budget_exhausted", { question_index: this.#questionIndex + 1 });
       throw new BridgeError(
@@ -687,6 +803,7 @@ class HostPolicyBackend implements DqToolBackend {
     this.#audit.write("question.asked", {
       question_id: questionId,
       question_index: this.#questionIndex,
+      question: request.question,
       kind: request.kind,
       blocking: request.blocking,
       default: request.default,
@@ -830,6 +947,20 @@ class HostPolicyBackend implements DqToolBackend {
     } finally {
       this.#activeQuestionId = null;
     }
+  }
+
+  async #resolveEffects(request: AskUserRequest): Promise<AskUserRequest> {
+    if (!request.options.some((option) => option.estimate)) return request;
+    const options: AskUserOption[] = [];
+    for (const option of request.options) {
+      if (!option.estimate) {
+        options.push(option);
+        continue;
+      }
+      const estimate = await this.#bridge.estimateEffect(option.estimate as unknown as Record<string, unknown>);
+      options.push({ ...option, effect: describeEstimate(estimate) });
+    }
+    return { ...request, options };
   }
 
   #applyDefault(questionId: string, request: AskUserRequest): AskUserResult {
@@ -1029,28 +1160,65 @@ class HostPolicyBackend implements DqToolBackend {
   }
 }
 
-function attachEventRenderer(session: Awaited<ReturnType<typeof createDqSession>>, io: CliIO, audit: AuditLog): () => void {
+function attachEventRenderer(
+  session: Awaited<ReturnType<typeof createDqSession>>,
+  io: CliIO,
+  audit: AuditLog,
+  claims?: { claimWarnings: (text: string) => string[] },
+): () => void {
   return session.subscribe((event: any) => {
     if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta") {
       const delta = event.assistantMessageEvent.delta;
-      if (typeof delta === "string") io.stdout.write(escapeUnsafeText(delta));
+      if (typeof delta === "string") {
+        if (io.presenter) io.presenter.assistantDelta(delta);
+        else io.stdout.write(escapeUnsafeText(delta));
+      }
       return;
     }
     if (event.type === "message_end") {
       const role = typeof event.message?.role === "string" ? event.message.role : "unknown";
       if (role === "assistant") {
+        io.presenter?.assistantEnd();
         const text = messageText(event.message);
         if (text) audit.write("assistant.message", { text });
+        if (text && claims) {
+          const warnings = claims.claimWarnings(text);
+          if (warnings.length) {
+            audit.write("claim.audit", { warnings });
+            const warningText = "[host] 声明核验：\n" + warnings.map((line) => "  - " + line).join("\n");
+            if (io.presenter) io.presenter.notice(warningText, "warning");
+            else io.stdout.write("\n" + warningText + "\n");
+          }
+        }
+        audit.write("model.usage", usageSnapshot(event.message));
+        const stopReason = typeof event.message?.stopReason === "string" ? event.message.stopReason : "unknown";
+        const errorMessage = typeof event.message?.errorMessage === "string"
+          ? event.message.errorMessage.slice(0, 500)
+          : null;
+        audit.write("pi.assistant_end", { stopReason, errorMessage });
       } else if (role !== "user") {
         audit.write("pi.message_end", { role });
       }
+      return;
+    }
+    if (event.type === "turn_start") {
+      audit.write("pi.turn_start", {
+        turnIndex: typeof event.turnIndex === "number" ? event.turnIndex : null,
+      });
+      return;
+    }
+    if (event.type === "turn_end") {
+      audit.write("pi.turn_end", {
+        stopReason: typeof event.message?.stopReason === "string" ? event.message.stopReason : null,
+      });
       return;
     }
     if (event.type === "tool_execution_start") {
       const name = String(event.toolName ?? "unknown");
       const toolCallId = typeof event.toolCallId === "string" ? event.toolCallId : null;
       const args = clipAudit(event.args);
-      io.stdout.write(`\n[tool] ${escapeUnsafeText(name)}\n`);
+      if (io.presenter) io.presenter.toolStart({ id: toolCallId, name, args: event.args });
+      else io.stdout.write(`\n[tool] ${escapeUnsafeText(name)}\n`);
       audit.write("tool.start", {
         tool: name,
         tool_call_id: toolCallId,
@@ -1063,7 +1231,16 @@ function attachEventRenderer(session: Awaited<ReturnType<typeof createDqSession>
     if (event.type === "tool_execution_end") {
       const name = String(event.toolName ?? "unknown");
       const toolCallId = typeof event.toolCallId === "string" ? event.toolCallId : null;
-      io.stdout.write(`[tool ${escapeUnsafeText(name)}: ${event.isError ? "error" : "ok"}]\n`);
+      if (io.presenter) {
+        io.presenter.toolEnd({
+          id: toolCallId,
+          name,
+          result: event.result,
+          isError: Boolean(event.isError),
+        });
+      } else {
+        io.stdout.write(`[tool ${escapeUnsafeText(name)}: ${event.isError ? "error" : "ok"}]\n`);
+      }
       audit.write("tool.end", {
         tool: name,
         tool_call_id: toolCallId,
@@ -1074,11 +1251,32 @@ function attachEventRenderer(session: Awaited<ReturnType<typeof createDqSession>
     }
     if (event.type === "agent_settled") {
       audit.write("agent.settled", { aborted: Boolean(event.aborted) });
-      if (event.aborted) io.stdout.write("\n[本轮被中止]\n");
+      if (io.presenter) io.presenter.turnSettled(Boolean(event.aborted));
+      else if (event.aborted) io.stdout.write("\n[本轮被中止]\n");
       else io.stdout.write("\n");
       return;
     }
-    if (event.type === "auto_retry_start" || event.type === "auto_retry_end" || event.type === "compaction_start" || event.type === "compaction_end") {
+    if (event.type === "auto_retry_start") {
+      const errorMessage = typeof event.errorMessage === "string" ? event.errorMessage.slice(0, 500) : "";
+      const attempt = typeof event.attempt === "number" ? event.attempt : null;
+      const maxAttempts = typeof event.maxAttempts === "number" ? event.maxAttempts : null;
+      const delayMs = typeof event.delayMs === "number" ? event.delayMs : null;
+      audit.write("pi.auto_retry_start", { attempt, maxAttempts, delayMs, errorMessage });
+      const delayText = delayMs === null ? "" : `，${Math.ceil(delayMs / 1000)} 秒后`;
+      const retryText = `[模型请求失败，重试 ${attempt ?? "?"}/${maxAttempts ?? "?"}${delayText}：${escapeUnsafeText(errorMessage)}]`;
+      if (io.presenter) io.presenter.notice(retryText, "warning");
+      else io.stderr.write(`\n${retryText}\n`);
+      return;
+    }
+    if (event.type === "auto_retry_end") {
+      audit.write("pi.auto_retry_end", {
+        success: Boolean(event.success),
+        attempt: typeof event.attempt === "number" ? event.attempt : null,
+        finalError: typeof event.finalError === "string" ? event.finalError.slice(0, 500) : null,
+      });
+      return;
+    }
+    if (event.type === "compaction_start" || event.type === "compaction_end") {
       audit.write(`pi.${event.type}`, {});
     }
   });
@@ -1091,12 +1289,24 @@ async function runPrompt(
   text: string,
 ): Promise<boolean> {
   audit.write("user.message", { text });
-  io.stdout.write("\n");
+  if (!io.presenter) io.stdout.write("\n");
   let turnError: string | undefined;
+  let retryAttempts = 0;
+  const retryErrors: string[] = [];
   const unsubscribe = session.subscribe((event: any) => {
+    if (event.type === "auto_retry_start") {
+      retryAttempts += 1;
+      retryErrors.push(typeof event.errorMessage === "string" ? event.errorMessage.slice(0, 500) : "");
+      return;
+    }
     if (event.type !== "message_end" || event.message?.role !== "assistant") return;
     const stopReason = event.message.stopReason;
-    if (stopReason !== "error" && stopReason !== "aborted") return;
+    if (stopReason !== "error" && stopReason !== "aborted") {
+      // Pi 在重试成功后仍会把“失败那一轮”的错误消息留在本轮历史里；
+      // 只要之后有一次 assistant 成功结束，本轮就已经恢复，不能继续记成失败。
+      turnError = undefined;
+      return;
+    }
     turnError = typeof event.message.errorMessage === "string" && event.message.errorMessage
       ? event.message.errorMessage
       : `本轮以 ${stopReason} 结束`;
@@ -1110,15 +1320,27 @@ async function runPrompt(
     unsubscribe();
   }
   if (turnError) {
-    audit.write("agent.error", { message: turnError });
+    audit.write("agent.error", {
+      message: turnError,
+      retry_attempts: retryAttempts,
+      retry_errors: retryErrors,
+    });
     io.stderr.write(`\n模型本轮失败: ${escapeUnsafeText(turnError)}\n`);
     return false;
+  }
+  if (retryAttempts > 0) {
+    audit.write("pi.retry_recovered", {
+      attempts: retryAttempts,
+      errors: retryErrors,
+      model_projection: "pi_omitted_failed_attempt",
+      note: "Pi 已把失败回合从模型投影删除；原始历史仍保留。",
+    });
   }
   return true;
 }
 
 export async function runCli(argv: string[] = process.argv.slice(2), dependencies: CliDependencies = {}): Promise<number> {
-  const io = dependencies.io ?? createTerminalIO();
+  let io = dependencies.io ?? createTerminalIO();
   const env = dependencies.env ?? process.env;
   let session: Awaited<ReturnType<typeof createDqSession>> | null = null;
   let audit: AuditLog | null = null;
@@ -1130,6 +1352,11 @@ export async function runCli(argv: string[] = process.argv.slice(2), dependencie
     } catch {
       // Never let cleanup hide the interrupt.
     }
+    try {
+      io.handleSigint?.();
+    } catch {
+      // Terminal restore is best-effort on an interrupt path.
+    }
     policyBackend?.interrupt("sigint");
     process.exit(130);
   };
@@ -1140,6 +1367,12 @@ export async function runCli(argv: string[] = process.argv.slice(2), dependencie
     if (options.help) {
       io.stdout.write(HELP);
       return 0;
+    }
+    if (!dependencies.io && process.stdin.isTTY && process.stdout.isTTY) {
+      io.close();
+      const rich = createRichTerminalIO();
+      rich.onInterrupt = onSigint;
+      io = rich;
     }
     if (!io.isTTY) {
       io.stderr.write("ERROR tty_required: 交互式 CLI 必须在终端中运行；不会从管道读取批准。\n");
@@ -1188,17 +1421,27 @@ export async function runCli(argv: string[] = process.argv.slice(2), dependencie
       modelRuntime,
       backend,
     });
-    const detach = attachEventRenderer(session, io, audit);
+    const detach = attachEventRenderer(session, io, audit, backend);
 
-    io.stdout.write("dq 数据质量智能体\n");
-    io.stdout.write(`工作区: ${escapeUnsafeText(status.workspace)}\n`);
-    io.stdout.write(`档位: ${options.mode === "review" ? "逐提案审批档（review）" : "风险分级档（guarded）"}\n`);
-    io.stdout.write(`模型: ${escapeUnsafeText(options.model)}\n`);
-    io.stdout.write(`HEAD: ${escapeUnsafeText(status.head)}\n`);
-    io.stdout.write("输入 /help 查看人类命令；审批必须输入预览哈希前缀。\n");
+    if (io.presenter) {
+      io.presenter.startBanner({
+        workspace: status.workspace,
+        mode: options.mode === "review" ? "逐提案审批档（review）" : "风险分级档（guarded）",
+        model: options.model,
+        head: status.head,
+      });
+    } else {
+      io.stdout.write("dq 数据质量智能体\n");
+      io.stdout.write(`工作区: ${escapeUnsafeText(status.workspace)}\n`);
+      io.stdout.write(`档位: ${options.mode === "review" ? "逐提案审批档（review）" : "风险分级档（guarded）"}\n`);
+      io.stdout.write(`模型: ${escapeUnsafeText(options.model)}\n`);
+      io.stdout.write(`HEAD: ${escapeUnsafeText(status.head)}\n`);
+      io.stdout.write("输入 /help 查看人类命令；审批必须输入预览哈希前缀。\n");
+    }
 
     if (options.task) {
-      io.stdout.write(`\n任务: ${escapeUnsafeText(options.task)}\n`);
+      if (io.presenter) io.presenter.userMessage(options.task);
+      else io.stdout.write(`\n任务: ${escapeUnsafeText(options.task)}\n`);
       const turnOk = await runPrompt(session, io, audit, options.task);
       if (options.once) {
         exitCode = turnOk ? 0 : 1;

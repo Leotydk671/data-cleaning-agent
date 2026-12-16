@@ -410,7 +410,7 @@ def test_model_view_is_terse_and_whitelisted() -> None:
     assert set(model) == {
         "schema_version", "proposal_id", "needs_approval", "risk", "summary",
         "card_sha12", "target", "impact", "flag_codes", "flag_count",
-        "flags_omitted", "steps_total",
+        "flags_omitted", "steps_total", "residuals",
     }
     assert model["proposal_id"] == proposal["proposal_id"]
     assert model["card_sha12"] == "e" * 12

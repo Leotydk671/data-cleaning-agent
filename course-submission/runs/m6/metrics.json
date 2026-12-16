@@ -1,0 +1,1376 @@
+{
+  "schema_version": 1,
+  "title": "数据质量分析报告",
+  "context": "使用同一统计口径检查输入和历史候选版本。",
+  "source": {
+    "name": "ds_9845ce9d19a7 / input/source.csv",
+    "sha256": "9845ce9d19a7ac71539cd751e6850dc9bbf25e1cd0b5cc05475b6bbb6f88b2e4"
+  },
+  "versions": [
+    "v_71125f52be5ed03ef99a9145",
+    "v_94418896f48c54d74eee4605"
+  ],
+  "numeric_columns": [
+    "age",
+    "fnlwgt",
+    "education-num",
+    "capital-gain",
+    "capital-loss",
+    "hours-per-week"
+  ],
+  "before": {
+    "rows": 42329,
+    "columns": 15,
+    "blank": 28177,
+    "sentinel": 6111,
+    "missing_rate": 0.05400237819619331,
+    "suffixed_sentinel": 609,
+    "duplicate_rows": 530,
+    "duplicate_groups": 530,
+    "duplicate_rate": 0.012520966713128115,
+    "scaled_pairs": 0,
+    "scaled_factor": null,
+    "scaled_examples": [],
+    "parseable": 229139,
+    "unparseable": 12699,
+    "parse_rate": 0.9474896418263465,
+    "mad_summary": {
+      "method": "mad_modified_z",
+      "scale_constant": 1.4826,
+      "k": 3.5,
+      "k_source": "default",
+      "min_valid": 20,
+      "columns_scanned": 6,
+      "columns_with_candidates": 4,
+      "columns_not_applicable": 2,
+      "candidate_count": 9413,
+      "is_domain_bound": false,
+      "examples_limit_per_column": 6,
+      "examples_limit_global": 40,
+      "note": "Statistical candidates only. A candidate is not an anomaly, not an error, and not a domain bound. Absence of candidates does not mean the column is clean. MAD is blind to in-range noise and can miss bimodal data when the median falls in a gap."
+    },
+    "fields": {
+      "age": {
+        "storage_type": "string",
+        "blank": 2067,
+        "sentinel": 0,
+        "suffixed_sentinel": 114,
+        "whitespace": 0,
+        "distinct_nonmissing": 141,
+        "missing_rate": 0.04883177018119965,
+        "parseable": 38162,
+        "unparseable": 2100,
+        "parse_rate": 0.9478416372758433,
+        "unparseable_samples": [
+          "49.0 单位",
+          "37.0 单位",
+          "59.0 单位"
+        ],
+        "numeric_summary": {
+          "min": 17.0,
+          "q1": 28.0,
+          "median": 37.0,
+          "q3": 47.0,
+          "max": 90.0,
+          "mean": 38.51842146638017,
+          "std": 13.558159431431047
+        },
+        "mad": {
+          "status": "candidates",
+          "candidate_count": 45,
+          "examples": [
+            {
+              "rid": 223,
+              "value": 90,
+              "side": "high"
+            },
+            {
+              "rid": 1041,
+              "value": 90,
+              "side": "high"
+            },
+            {
+              "rid": 41561,
+              "value": 90,
+              "side": "high"
+            }
+          ],
+          "reason": null
+        }
+      },
+      "workclass": {
+        "storage_type": "string",
+        "blank": 1985,
+        "sentinel": 2360,
+        "suffixed_sentinel": 0,
+        "whitespace": 2096,
+        "distinct_nonmissing": 15,
+        "missing_rate": 0.10264830258215409,
+        "top_values": [
+          {
+            "value": "Private",
+            "count": 26699
+          },
+          {
+            "value": "Self-emp-not-inc",
+            "count": 2955
+          },
+          {
+            "value": "Local-gov",
+            "count": 2429
+          },
+          {
+            "value": "State-gov",
+            "count": 1523
+          },
+          {
+            "value": "private ",
+            "count": 1388
+          }
+        ],
+        "rare_values": 1
+      },
+      "fnlwgt": {
+        "storage_type": "string",
+        "blank": 2084,
+        "sentinel": 0,
+        "suffixed_sentinel": 103,
+        "whitespace": 0,
+        "distinct_nonmissing": 22416,
+        "missing_rate": 0.049233386094639606,
+        "parseable": 38151,
+        "unparseable": 2094,
+        "parse_rate": 0.947968691762952,
+        "unparseable_samples": [
+          "159449.0 单位",
+          "280464.0 单位",
+          "193366.0 单位"
+        ],
+        "numeric_summary": {
+          "min": 12285.0,
+          "q1": 117778.0,
+          "median": 177727.0,
+          "q3": 236713.5,
+          "max": 1484705.0,
+          "mean": 189352.40785300516,
+          "std": 105434.81683235215
+        },
+        "mad": {
+          "status": "candidates",
+          "candidate_count": 486,
+          "examples": [
+            {
+              "rid": 14450,
+              "value": 1484705,
+              "side": "high"
+            },
+            {
+              "rid": 32770,
+              "value": 1484705,
+              "side": "high"
+            },
+            {
+              "rid": 41818,
+              "value": 487742,
+              "side": "high"
+            }
+          ],
+          "reason": null
+        }
+      },
+      "education": {
+        "storage_type": "string",
+        "blank": 1959,
+        "sentinel": 94,
+        "suffixed_sentinel": 0,
+        "whitespace": 2075,
+        "distinct_nonmissing": 32,
+        "missing_rate": 0.048501027664249095,
+        "top_values": [
+          {
+            "value": "HS-grad",
+            "count": 12368
+          },
+          {
+            "value": "Some-college",
+            "count": 8580
+          },
+          {
+            "value": "Bachelors",
+            "count": 6289
+          },
+          {
+            "value": "Masters",
+            "count": 2063
+          },
+          {
+            "value": "Assoc-voc",
+            "count": 1619
+          }
+        ],
+        "rare_values": 1
+      },
+      "education-num": {
+        "storage_type": "string",
+        "blank": 2016,
+        "sentinel": 0,
+        "suffixed_sentinel": 103,
+        "whitespace": 0,
+        "distinct_nonmissing": 33,
+        "missing_rate": 0.04762692244087977,
+        "parseable": 38185,
+        "unparseable": 2128,
+        "parse_rate": 0.9472130578225386,
+        "unparseable_samples": [
+          "13.0 单位",
+          "10.0 单位",
+          "9.0 单位"
+        ],
+        "numeric_summary": {
+          "min": 1.0,
+          "q1": 9.0,
+          "median": 10.0,
+          "q3": 12.0,
+          "max": 16.0,
+          "mean": 10.077360219981669,
+          "std": 2.5728993112419998
+        },
+        "mad": {
+          "status": "candidates",
+          "candidate_count": 1870,
+          "examples": [
+            {
+              "rid": 225,
+              "value": 1,
+              "side": "low"
+            },
+            {
+              "rid": 933,
+              "value": 1,
+              "side": "low"
+            },
+            {
+              "rid": 42300,
+              "value": 4,
+              "side": "low"
+            },
+            {
+              "rid": 21,
+              "value": 16,
+              "side": "high"
+            },
+            {
+              "rid": 64,
+              "value": 16,
+              "side": "high"
+            },
+            {
+              "rid": 42306,
+              "value": 16,
+              "side": "high"
+            }
+          ],
+          "reason": null
+        }
+      },
+      "marital-status": {
+        "storage_type": "string",
+        "blank": 2049,
+        "sentinel": 107,
+        "suffixed_sentinel": 0,
+        "whitespace": 2168,
+        "distinct_nonmissing": 13,
+        "missing_rate": 0.05093434761038532,
+        "top_values": [
+          {
+            "value": "Married-civ-spouse",
+            "count": 17537
+          },
+          {
+            "value": "Never-married",
+            "count": 12525
+          },
+          {
+            "value": "Divorced",
+            "count": 5168
+          },
+          {
+            "value": "Separated",
+            "count": 1196
+          },
+          {
+            "value": "Widowed",
+            "count": 1158
+          }
+        ],
+        "rare_values": 0
+      },
+      "occupation": {
+        "storage_type": "string",
+        "blank": 2003,
+        "sentinel": 2371,
+        "suffixed_sentinel": 0,
+        "whitespace": 2187,
+        "distinct_nonmissing": 28,
+        "missing_rate": 0.10333341208155165,
+        "top_values": [
+          {
+            "value": "Prof-specialty",
+            "count": 4852
+          },
+          {
+            "value": "Craft-repair",
+            "count": 4832
+          },
+          {
+            "value": "Exec-managerial",
+            "count": 4732
+          },
+          {
+            "value": "Adm-clerical",
+            "count": 4461
+          },
+          {
+            "value": "Sales",
+            "count": 4275
+          }
+        ],
+        "rare_values": 1
+      },
+      "relationship": {
+        "storage_type": "string",
+        "blank": 2011,
+        "sentinel": 95,
+        "suffixed_sentinel": 0,
+        "whitespace": 2078,
+        "distinct_nonmissing": 12,
+        "missing_rate": 0.04975312433556191,
+        "top_values": [
+          {
+            "value": "Husband",
+            "count": 15523
+          },
+          {
+            "value": "Not-in-family",
+            "count": 9672
+          },
+          {
+            "value": "Own-child",
+            "count": 5959
+          },
+          {
+            "value": "Unmarried",
+            "count": 4117
+          },
+          {
+            "value": "Wife",
+            "count": 1808
+          }
+        ],
+        "rare_values": 0
+      },
+      "race": {
+        "storage_type": "string",
+        "blank": 2033,
+        "sentinel": 129,
+        "suffixed_sentinel": 0,
+        "whitespace": 2130,
+        "distinct_nonmissing": 10,
+        "missing_rate": 0.05107609440336412,
+        "top_values": [
+          {
+            "value": "White",
+            "count": 32587
+          },
+          {
+            "value": "Black",
+            "count": 3631
+          },
+          {
+            "value": "white ",
+            "count": 1693
+          },
+          {
+            "value": "Asian-Pac-Islander",
+            "count": 1250
+          },
+          {
+            "value": "Amer-Indian-Eskimo",
+            "count": 383
+          }
+        ],
+        "rare_values": 0
+      },
+      "sex": {
+        "storage_type": "string",
+        "blank": 2004,
+        "sentinel": 98,
+        "suffixed_sentinel": 0,
+        "whitespace": 2075,
+        "distinct_nonmissing": 4,
+        "missing_rate": 0.04965862647357604,
+        "top_values": [
+          {
+            "value": "Male",
+            "count": 25562
+          },
+          {
+            "value": "Female",
+            "count": 12688
+          },
+          {
+            "value": "male ",
+            "count": 1322
+          },
+          {
+            "value": "female ",
+            "count": 655
+          }
+        ],
+        "rare_values": 0
+      },
+      "capital-gain": {
+        "storage_type": "string",
+        "blank": 1989,
+        "sentinel": 0,
+        "suffixed_sentinel": 103,
+        "whitespace": 0,
+        "distinct_nonmissing": 178,
+        "missing_rate": 0.04698906187247513,
+        "parseable": 38218,
+        "unparseable": 2122,
+        "parse_rate": 0.947397124442241,
+        "unparseable_samples": [
+          "0.0 单位",
+          "15024.0 单位",
+          "nan 单位"
+        ],
+        "numeric_summary": {
+          "min": 0.0,
+          "q1": 0.0,
+          "median": 0.0,
+          "q3": 0.0,
+          "max": 99999.0,
+          "mean": 1055.2584384321524,
+          "std": 7267.485807004067
+        },
+        "mad": {
+          "status": "not_applicable",
+          "candidate_count": 0,
+          "examples": [],
+          "reason": "mad_zero"
+        }
+      },
+      "capital-loss": {
+        "storage_type": "string",
+        "blank": 1998,
+        "sentinel": 0,
+        "suffixed_sentinel": 98,
+        "whitespace": 0,
+        "distinct_nonmissing": 130,
+        "missing_rate": 0.04720168206194335,
+        "parseable": 38178,
+        "unparseable": 2153,
+        "parse_rate": 0.9466167464233468,
+        "unparseable_samples": [
+          "0.0 单位",
+          "1902.0 单位",
+          "nan 单位"
+        ],
+        "numeric_summary": {
+          "min": 0.0,
+          "q1": 0.0,
+          "median": 0.0,
+          "q3": 0.0,
+          "max": 4356.0,
+          "mean": 87.87225627324638,
+          "std": 404.06206936700113
+        },
+        "mad": {
+          "status": "not_applicable",
+          "candidate_count": 0,
+          "examples": [],
+          "reason": "mad_zero"
+        }
+      },
+      "hours-per-week": {
+        "storage_type": "string",
+        "blank": 1982,
+        "sentinel": 0,
+        "suffixed_sentinel": 88,
+        "whitespace": 0,
+        "distinct_nonmissing": 165,
+        "missing_rate": 0.04682369061399986,
+        "parseable": 38245,
+        "unparseable": 2102,
+        "parse_rate": 0.9479019505787295,
+        "unparseable_samples": [
+          "45.0 单位",
+          "50.0 单位",
+          "35.0 单位"
+        ],
+        "numeric_summary": {
+          "min": 1.0,
+          "q1": 40.0,
+          "median": 40.0,
+          "q3": 45.0,
+          "max": 99.0,
+          "mean": 40.413465812524514,
+          "std": 12.331519948328312
+        },
+        "mad": {
+          "status": "candidates",
+          "candidate_count": 7012,
+          "examples": [
+            {
+              "rid": 190,
+              "value": 1,
+              "side": "low"
+            },
+            {
+              "rid": 1037,
+              "value": 1,
+              "side": "low"
+            },
+            {
+              "rid": 42256,
+              "value": 24,
+              "side": "low"
+            },
+            {
+              "rid": 936,
+              "value": 99,
+              "side": "high"
+            },
+            {
+              "rid": 1173,
+              "value": 99,
+              "side": "high"
+            },
+            {
+              "rid": 41975,
+              "value": 56,
+              "side": "high"
+            }
+          ],
+          "reason": null
+        }
+      },
+      "native-country": {
+        "storage_type": "string",
+        "blank": 1997,
+        "sentinel": 857,
+        "suffixed_sentinel": 0,
+        "whitespace": 2123,
+        "distinct_nonmissing": 77,
+        "missing_rate": 0.06742422452692008,
+        "top_values": [
+          {
+            "value": "United-States",
+            "count": 34135
+          },
+          {
+            "value": "united-States ",
+            "count": 1802
+          },
+          {
+            "value": "Mexico",
+            "count": 773
+          },
+          {
+            "value": "Philippines",
+            "count": 233
+          },
+          {
+            "value": "Germany",
+            "count": 162
+          }
+        ],
+        "rare_values": 26
+      },
+      "income": {
+        "storage_type": "string",
+        "blank": 0,
+        "sentinel": 0,
+        "suffixed_sentinel": 0,
+        "whitespace": 0,
+        "distinct_nonmissing": 2,
+        "missing_rate": 0.0,
+        "top_values": [
+          {
+            "value": "<=50K",
+            "count": 30559
+          },
+          {
+            "value": ">50K",
+            "count": 11770
+          }
+        ],
+        "rare_values": 0
+      }
+    }
+  },
+  "after": {
+    "rows": 41799,
+    "columns": 15,
+    "blank": 34811,
+    "sentinel": 0,
+    "missing_rate": 0.05552126446406214,
+    "suffixed_sentinel": 0,
+    "duplicate_rows": 430,
+    "duplicate_groups": 430,
+    "duplicate_rate": 0.010287327448025073,
+    "scaled_pairs": 0,
+    "scaled_factor": null,
+    "scaled_examples": [],
+    "parseable": 238063,
+    "unparseable": 0,
+    "parse_rate": 1.0,
+    "mad_summary": {
+      "method": "mad_modified_z",
+      "scale_constant": 1.4826,
+      "k": 3.5,
+      "k_source": "default",
+      "min_valid": 20,
+      "columns_scanned": 6,
+      "columns_with_candidates": 4,
+      "columns_not_applicable": 2,
+      "candidate_count": 9795,
+      "is_domain_bound": false,
+      "examples_limit_per_column": 6,
+      "examples_limit_global": 40,
+      "note": "Statistical candidates only. A candidate is not an anomaly, not an error, and not a domain bound. Absence of candidates does not mean the column is clean. MAD is blind to in-range noise and can miss bimodal data when the median falls in a gap."
+    },
+    "fields": {
+      "age": {
+        "storage_type": "decimal[2]",
+        "blank": 2178,
+        "sentinel": 0,
+        "suffixed_sentinel": 0,
+        "whitespace": 0,
+        "distinct_nonmissing": 73,
+        "missing_rate": 0.05210650972511304,
+        "parseable": 39621,
+        "unparseable": 0,
+        "parse_rate": 1.0,
+        "unparseable_samples": [],
+        "numeric_summary": {
+          "min": 17.0,
+          "q1": 28.0,
+          "median": 37.0,
+          "q3": 47.0,
+          "max": 90.0,
+          "mean": 38.51851290982055,
+          "std": 13.569727135436061
+        },
+        "mad": {
+          "status": "candidates",
+          "candidate_count": 48,
+          "examples": [
+            {
+              "rid": 223,
+              "value": 90,
+              "side": "high"
+            },
+            {
+              "rid": 1041,
+              "value": 90,
+              "side": "high"
+            },
+            {
+              "rid": 41561,
+              "value": 90,
+              "side": "high"
+            }
+          ],
+          "reason": null
+        }
+      },
+      "workclass": {
+        "storage_type": "string",
+        "blank": 4317,
+        "sentinel": 0,
+        "suffixed_sentinel": 0,
+        "whitespace": 1879,
+        "distinct_nonmissing": 15,
+        "missing_rate": 0.10327998277470753,
+        "top_values": [
+          {
+            "value": "Private",
+            "count": 26333
+          },
+          {
+            "value": "Self-emp-not-inc",
+            "count": 2915
+          },
+          {
+            "value": "Local-gov",
+            "count": 2385
+          },
+          {
+            "value": "State-gov",
+            "count": 1503
+          },
+          {
+            "value": "private ",
+            "count": 1386
+          }
+        ],
+        "rare_values": 1
+      },
+      "fnlwgt": {
+        "storage_type": "decimal[2]",
+        "blank": 2185,
+        "sentinel": 0,
+        "suffixed_sentinel": 0,
+        "whitespace": 0,
+        "distinct_nonmissing": 21061,
+        "missing_rate": 0.05227397784635996,
+        "parseable": 39614,
+        "unparseable": 0,
+        "parse_rate": 1.0,
+        "unparseable_samples": [],
+        "numeric_summary": {
+          "min": 12285.0,
+          "q1": 117866.75,
+          "median": 177953.0,
+          "q3": 236968.75,
+          "max": 1484705.0,
+          "mean": 189564.3337708891,
+          "std": 105392.1306886035
+        },
+        "mad": {
+          "status": "candidates",
+          "candidate_count": 501,
+          "examples": [
+            {
+              "rid": 14450,
+              "value": 1484705,
+              "side": "high"
+            },
+            {
+              "rid": 32770,
+              "value": 1484705,
+              "side": "high"
+            },
+            {
+              "rid": 22806,
+              "value": 488541,
+              "side": "high"
+            }
+          ],
+          "reason": null
+        }
+      },
+      "education": {
+        "storage_type": "string",
+        "blank": 2051,
+        "sentinel": 0,
+        "suffixed_sentinel": 0,
+        "whitespace": 1980,
+        "distinct_nonmissing": 32,
+        "missing_rate": 0.049068159525347495,
+        "top_values": [
+          {
+            "value": "HS-grad",
+            "count": 12210
+          },
+          {
+            "value": "Some-college",
+            "count": 8470
+          },
+          {
+            "value": "Bachelors",
+            "count": 6215
+          },
+          {
+            "value": "Masters",
+            "count": 2028
+          },
+          {
+            "value": "Assoc-voc",
+            "count": 1595
+          }
+        ],
+        "rare_values": 1
+      },
+      "education-num": {
+        "storage_type": "decimal[2]",
+        "blank": 2117,
+        "sentinel": 0,
+        "suffixed_sentinel": 0,
+        "whitespace": 0,
+        "distinct_nonmissing": 16,
+        "missing_rate": 0.05064714466853274,
+        "parseable": 39682,
+        "unparseable": 0,
+        "parse_rate": 1.0,
+        "unparseable_samples": [],
+        "numeric_summary": {
+          "min": 1.0,
+          "q1": 9.0,
+          "median": 10.0,
+          "q3": 12.0,
+          "max": 16.0,
+          "mean": 10.077995060732826,
+          "std": 2.570646907900878
+        },
+        "mad": {
+          "status": "candidates",
+          "candidate_count": 1941,
+          "examples": [
+            {
+              "rid": 225,
+              "value": 1,
+              "side": "low"
+            },
+            {
+              "rid": 933,
+              "value": 1,
+              "side": "low"
+            },
+            {
+              "rid": 42300,
+              "value": 4,
+              "side": "low"
+            },
+            {
+              "rid": 21,
+              "value": 16,
+              "side": "high"
+            },
+            {
+              "rid": 64,
+              "value": 16,
+              "side": "high"
+            },
+            {
+              "rid": 42306,
+              "value": 16,
+              "side": "high"
+            }
+          ],
+          "reason": null
+        }
+      },
+      "marital-status": {
+        "storage_type": "string",
+        "blank": 2153,
+        "sentinel": 0,
+        "suffixed_sentinel": 0,
+        "whitespace": 2056,
+        "distinct_nonmissing": 13,
+        "missing_rate": 0.05150840929208833,
+        "top_values": [
+          {
+            "value": "Married-civ-spouse",
+            "count": 17319
+          },
+          {
+            "value": "Never-married",
+            "count": 12347
+          },
+          {
+            "value": "Divorced",
+            "count": 5083
+          },
+          {
+            "value": "Separated",
+            "count": 1174
+          },
+          {
+            "value": "Widowed",
+            "count": 1144
+          }
+        ],
+        "rare_values": 0
+      },
+      "occupation": {
+        "storage_type": "string",
+        "blank": 4345,
+        "sentinel": 0,
+        "suffixed_sentinel": 0,
+        "whitespace": 1959,
+        "distinct_nonmissing": 28,
+        "missing_rate": 0.1039498552596952,
+        "top_values": [
+          {
+            "value": "Prof-specialty",
+            "count": 4778
+          },
+          {
+            "value": "Craft-repair",
+            "count": 4756
+          },
+          {
+            "value": "Exec-managerial",
+            "count": 4668
+          },
+          {
+            "value": "Adm-clerical",
+            "count": 4404
+          },
+          {
+            "value": "Sales",
+            "count": 4230
+          }
+        ],
+        "rare_values": 1
+      },
+      "relationship": {
+        "storage_type": "string",
+        "blank": 2105,
+        "sentinel": 0,
+        "suffixed_sentinel": 0,
+        "whitespace": 1982,
+        "distinct_nonmissing": 12,
+        "missing_rate": 0.050360056460680876,
+        "top_values": [
+          {
+            "value": "Husband",
+            "count": 15332
+          },
+          {
+            "value": "Not-in-family",
+            "count": 9529
+          },
+          {
+            "value": "Own-child",
+            "count": 5872
+          },
+          {
+            "value": "Unmarried",
+            "count": 4046
+          },
+          {
+            "value": "Wife",
+            "count": 1785
+          }
+        ],
+        "rare_values": 0
+      },
+      "race": {
+        "storage_type": "string",
+        "blank": 2160,
+        "sentinel": 0,
+        "suffixed_sentinel": 0,
+        "whitespace": 2000,
+        "distinct_nonmissing": 10,
+        "missing_rate": 0.05167587741333525,
+        "top_values": [
+          {
+            "value": "White",
+            "count": 32150
+          },
+          {
+            "value": "Black",
+            "count": 3566
+          },
+          {
+            "value": "white ",
+            "count": 1692
+          },
+          {
+            "value": "Asian-Pac-Islander",
+            "count": 1235
+          },
+          {
+            "value": "Amer-Indian-Eskimo",
+            "count": 378
+          }
+        ],
+        "rare_values": 0
+      },
+      "sex": {
+        "storage_type": "string",
+        "blank": 2102,
+        "sentinel": 0,
+        "suffixed_sentinel": 0,
+        "whitespace": 1976,
+        "distinct_nonmissing": 4,
+        "missing_rate": 0.05028828440871791,
+        "top_values": [
+          {
+            "value": "Male",
+            "count": 25208
+          },
+          {
+            "value": "Female",
+            "count": 12513
+          },
+          {
+            "value": "male ",
+            "count": 1321
+          },
+          {
+            "value": "female ",
+            "count": 655
+          }
+        ],
+        "rare_values": 0
+      },
+      "capital-gain": {
+        "storage_type": "decimal[2]",
+        "blank": 2089,
+        "sentinel": 0,
+        "suffixed_sentinel": 0,
+        "whitespace": 0,
+        "distinct_nonmissing": 119,
+        "missing_rate": 0.049977272183545064,
+        "parseable": 39710,
+        "unparseable": 0,
+        "parse_rate": 1.0,
+        "unparseable_samples": [],
+        "numeric_summary": {
+          "min": 0.0,
+          "q1": 0.0,
+          "median": 0.0,
+          "q3": 0.0,
+          "max": 99999.0,
+          "mean": 1064.8035759254597,
+          "std": 7305.320252386221
+        },
+        "mad": {
+          "status": "not_applicable",
+          "candidate_count": 0,
+          "examples": [],
+          "reason": "mad_zero"
+        }
+      },
+      "capital-loss": {
+        "storage_type": "decimal[2]",
+        "blank": 2095,
+        "sentinel": 0,
+        "suffixed_sentinel": 0,
+        "whitespace": 0,
+        "distinct_nonmissing": 92,
+        "missing_rate": 0.05012081628747099,
+        "parseable": 39704,
+        "unparseable": 0,
+        "parse_rate": 1.0,
+        "unparseable_samples": [],
+        "numeric_summary": {
+          "min": 0.0,
+          "q1": 0.0,
+          "median": 0.0,
+          "q3": 0.0,
+          "max": 4356.0,
+          "mean": 88.36522768486802,
+          "std": 405.1953247878547
+        },
+        "mad": {
+          "status": "not_applicable",
+          "candidate_count": 0,
+          "examples": [],
+          "reason": "mad_zero"
+        }
+      },
+      "hours-per-week": {
+        "storage_type": "decimal[2]",
+        "blank": 2067,
+        "sentinel": 0,
+        "suffixed_sentinel": 0,
+        "whitespace": 0,
+        "distinct_nonmissing": 94,
+        "missing_rate": 0.04945094380248331,
+        "parseable": 39732,
+        "unparseable": 0,
+        "parse_rate": 1.0,
+        "unparseable_samples": [],
+        "numeric_summary": {
+          "min": 1.0,
+          "q1": 40.0,
+          "median": 40.0,
+          "q3": 45.0,
+          "max": 99.0,
+          "mean": 40.43587033121917,
+          "std": 12.358716914036803
+        },
+        "mad": {
+          "status": "candidates",
+          "candidate_count": 7305,
+          "examples": [
+            {
+              "rid": 190,
+              "value": 1,
+              "side": "low"
+            },
+            {
+              "rid": 1037,
+              "value": 1,
+              "side": "low"
+            },
+            {
+              "rid": 42256,
+              "value": 24,
+              "side": "low"
+            },
+            {
+              "rid": 936,
+              "value": 99,
+              "side": "high"
+            },
+            {
+              "rid": 1173,
+              "value": 99,
+              "side": "high"
+            },
+            {
+              "rid": 42276,
+              "value": 56,
+              "side": "high"
+            }
+          ],
+          "reason": null
+        }
+      },
+      "native-country": {
+        "storage_type": "string",
+        "blank": 2847,
+        "sentinel": 0,
+        "suffixed_sentinel": 0,
+        "whitespace": 1978,
+        "distinct_nonmissing": 77,
+        "missing_rate": 0.06811167731285438,
+        "top_values": [
+          {
+            "value": "United-States",
+            "count": 33664
+          },
+          {
+            "value": "united-States ",
+            "count": 1799
+          },
+          {
+            "value": "Mexico",
+            "count": 764
+          },
+          {
+            "value": "Philippines",
+            "count": 231
+          },
+          {
+            "value": "Germany",
+            "count": 159
+          }
+        ],
+        "rare_values": 26
+      },
+      "income": {
+        "storage_type": "string",
+        "blank": 0,
+        "sentinel": 0,
+        "suffixed_sentinel": 0,
+        "whitespace": 0,
+        "distinct_nonmissing": 2,
+        "missing_rate": 0.0,
+        "top_values": [
+          {
+            "value": "<=50K",
+            "count": 30145
+          },
+          {
+            "value": ">50K",
+            "count": 11654
+          }
+        ],
+        "rare_values": 0
+      }
+    }
+  },
+  "delta": {
+    "retained_rows": 41799,
+    "row_retention": 0.9874790332868719,
+    "removed_rows": 530,
+    "added_rows": 0,
+    "removed_columns": [],
+    "added_columns": [],
+    "changed_cells": 272874,
+    "changed_by_column": {
+      "age": 41799,
+      "workclass": 4317,
+      "fnlwgt": 41799,
+      "education": 2051,
+      "education-num": 41799,
+      "marital-status": 2153,
+      "occupation": 4345,
+      "relationship": 2105,
+      "race": 2160,
+      "sex": 2102,
+      "capital-gain": 41799,
+      "capital-loss": 41799,
+      "hours-per-week": 41799,
+      "native-country": 2847,
+      "income": 0
+    },
+    "examples": [
+      {
+        "row": 1,
+        "column": "age",
+        "before": "39.0",
+        "after": "39.00"
+      },
+      {
+        "row": 5,
+        "column": "workclass",
+        "before": "<empty>",
+        "after": "<null>"
+      },
+      {
+        "row": 1,
+        "column": "fnlwgt",
+        "before": "77516.0",
+        "after": "77516.00"
+      },
+      {
+        "row": 1,
+        "column": "education",
+        "before": "<empty>",
+        "after": "<null>"
+      },
+      {
+        "row": 1,
+        "column": "education-num",
+        "before": "13.0",
+        "after": "13.00"
+      },
+      {
+        "row": 3,
+        "column": "marital-status",
+        "before": "<empty>",
+        "after": "<null>"
+      },
+      {
+        "row": 28,
+        "column": "occupation",
+        "before": "? ",
+        "after": "<null>"
+      },
+      {
+        "row": 13,
+        "column": "relationship",
+        "before": "nan ",
+        "after": "<null>"
+      },
+      {
+        "row": 1,
+        "column": "race",
+        "before": "<empty>",
+        "after": "<null>"
+      },
+      {
+        "row": 16,
+        "column": "sex",
+        "before": "<empty>",
+        "after": "<null>"
+      },
+      {
+        "row": 1,
+        "column": "capital-gain",
+        "before": "2174.0",
+        "after": "2174.00"
+      },
+      {
+        "row": 1,
+        "column": "capital-loss",
+        "before": "0.0 单位",
+        "after": "0.00"
+      },
+      {
+        "row": 1,
+        "column": "hours-per-week",
+        "before": "40.0",
+        "after": "40.00"
+      },
+      {
+        "row": 1,
+        "column": "native-country",
+        "before": "nan ",
+        "after": "<null>"
+      }
+    ]
+  },
+  "histogram": {
+    "column": "age",
+    "edges": [
+      17.0,
+      20.041666666666668,
+      23.083333333333332,
+      26.125,
+      29.166666666666664,
+      32.20833333333333,
+      35.25,
+      38.291666666666664,
+      41.33333333333333,
+      44.375,
+      47.416666666666664,
+      50.45833333333333,
+      53.5,
+      56.541666666666664,
+      59.58333333333333,
+      62.625,
+      65.66666666666666,
+      68.70833333333333,
+      71.75,
+      74.79166666666666,
+      77.83333333333333,
+      80.875,
+      83.91666666666666,
+      86.95833333333333,
+      90.0
+    ],
+    "before": [
+      2795,
+      2820,
+      2854,
+      2949,
+      2964,
+      3066,
+      3055,
+      2884,
+      2674,
+      2592,
+      2051,
+      1820,
+      1374,
+      1263,
+      974,
+      714,
+      487,
+      299,
+      212,
+      133,
+      74,
+      44,
+      15,
+      49
+    ],
+    "after": [
+      2917,
+      2912,
+      2970,
+      3043,
+      3089,
+      3194,
+      3188,
+      2984,
+      2777,
+      2670,
+      2137,
+      1880,
+      1425,
+      1306,
+      1018,
+      735,
+      510,
+      318,
+      219,
+      134,
+      79,
+      47,
+      17,
+      52
+    ]
+  },
+  "audit": null
+}

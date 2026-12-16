@@ -14,12 +14,15 @@ __pycache__/
 workspace/
 private/
 runs/
+!/course-submission/runs/
 node_modules/
 *.log
 
 # 防止数据或 oracle 误入 git 历史；测试夹具按需显式放行
 *.csv
 !tests/fixtures/**/*.csv
+# 课程用 CSV 必须出现在 course-submission/tracked-data.json 中，并通过 CI 检查。
+!course-submission/**/*.csv
 
 # 本地研究笔记与本机咨询工具，不进入产品仓库
 learning/
