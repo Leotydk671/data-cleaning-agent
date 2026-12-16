@@ -103,6 +103,7 @@ powershell -ExecutionPolicy Bypass -File scripts\run-a2.ps1 -Task "只检查，�
 `scripts/a2_report.py` 输出：
 
 - `tools`：工具调用次数、按工具分布、错误数、每次工具耗时；
+- `usage`：模型响应报告的输入、输出、缓存读写、reasoning 和总 token；**只记 token，不折算金额**；
 - `approvals`：审批决定数、提交数、每个提案的决定；
 - `questions`：主动提问和回答数；
 - `timing`：本轮墙钟时间和审批等待；
@@ -111,6 +112,8 @@ powershell -ExecutionPolicy Bypass -File scripts\run-a2.ps1 -Task "只检查，�
 补充字段：
 
 - `tools.verify_calls` / `tools.verify_without_assertions`：`verify` 调用总数，以及其中没有声明断言、实际没做内容校验的次数；后者必须按“未做内容验证”读，不能当成通过。
+- `usage.status`：`available` 表示至少一条模型响应报告了 usage；`unavailable` 表示响应存在但没有报告；`not_recorded` 表示旧日志完全没有 usage 事件。`missing_responses` 是没报告 usage 的响应数；不要把缺失值估算成 0。
+- `usage.reasoning_tokens` 已经包含在 `usage.output_tokens` 里，汇总时不能重复相加。
 - `prompt_sha256` / `tool_contract_sha256`：本轮实际使用的提示词和模型可见工具契约的哈希；旧日志为 `<未记录>`。
 - 每个提案的 `semantic_commitment_count`、`uncertain_count`、`assumptions_disclosed` 和 `cannot_express`：前者是宿主从算子参数生成的语义承诺条数（确定性），中者是模型自述条数，后者是人在卡片上实际看到的总条数。三者一起看，才能判断“假设”是不是已经变成噪声，以及模型是否愿意主动披露。
 - `questions.prose_questions`：模型在正文里口头提出的问题数。**这是人工计数**，不是自动识别；跑完报告后用 `--prose-questions N` 补记。未提供时报告写“未标注”，不会假装成 0。

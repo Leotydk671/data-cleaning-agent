@@ -89,6 +89,10 @@ def build_model_view(proposal: Mapping[str, Any], view: Mapping[str, Any]) -> di
     else:
         parts.append(f"修改 {change_cells}/{cells_before} 个单元格")
     parts.append(f"{steps_total} 步" if steps_total is not None else "步数不可用")
+    residuals = view.get("residuals") if isinstance(view.get("residuals"), list) else []
+    residual_total = _count(view.get("residual_total"))
+    if residual_total:
+        parts.append(f"{residual_total} 个残差格")
     if flag_count is None:
         parts.append("标记计数不可用")
     elif flag_count:
@@ -123,6 +127,19 @@ def build_model_view(proposal: Mapping[str, Any], view: Mapping[str, Any]) -> di
             "added_rows": added_rows,
             "removed_column_count": removed_column_count,
             "added_column_count": added_column_count,
+        },
+        "residuals": {
+            "total": residual_total,
+            "columns": [
+                {
+                    "column": row.get("column"),
+                    "count": _count(row.get("residual_count")),
+                    "parse_rate": row.get("parse_rate"),
+                    "samples": row.get("samples", [])[:3],
+                }
+                for row in residuals[:5]
+                if isinstance(row, Mapping)
+            ],
         },
         "flag_codes": flag_codes[:CODE_LIMIT],
         "flag_count": flag_count,

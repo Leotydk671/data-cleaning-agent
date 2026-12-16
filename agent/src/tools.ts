@@ -33,6 +33,7 @@ export const PLAN_OPS = [
   "normalize_text",
   "parse_datetime",
   "map_categories",
+  "canonicalize_categories",
   "convert_unit",
   "fill_constant",
   "set_cell",
@@ -53,6 +54,7 @@ export const OP_PARAM_KEYS: Record<string, string[]> = {
   normalize_text: ["column", "operations"],
   parse_datetime: ["column", "format", "timezone"],
   map_categories: ["column", "mapping", "unmapped"],
+  canonicalize_categories: ["column"],
   convert_unit: ["column", "factor", "offset", "output_scale"],
   handle_outliers: ["column", "method", "threshold", "action"],
   drop_duplicates: ["keys", "keep"],
@@ -73,6 +75,11 @@ const OP_HELP = `Per-op params (unknown keys are rejected):
 - normalize_text {column, operations: [strip|nfkc|casefold|collapse_ws]}
 - parse_datetime {column, format, timezone}
 - map_categories {column, mapping: {from: to}, unmapped?: keep|null|error}
+- canonicalize_categories {column}
+    Use this for case/whitespace variants of the SAME category. It groups values by strip+casefold,
+    rewrites only the minority spellings to the group's dominant spelling, and refuses (ambiguous_majority)
+    when two spellings tie. Do NOT use normalize_text(casefold) to merge categories: it rewrites every cell
+    and destroys the original spelling of the majority.
 - convert_unit {column, factor, offset?, output_scale?}
 - handle_outliers {column, method, threshold, action}
 - fill_constant {column, value}
@@ -95,6 +102,13 @@ const ColumnName = Type.String({
 });
 
 const OpName = Type.Union(PLAN_OPS.map((op) => Type.Literal(op)));
+
+const AskUserEffectEstimate = Type.Object({
+  op: Type.Union([Type.Literal("drop_duplicates"), Type.Literal("rows_matching")]),
+  keys: Type.Optional(Type.Array(ColumnName, { minItems: 1, maxItems: 50 })),
+  keep: Type.Optional(Type.Union([Type.Literal("first"), Type.Literal("last")])),
+  scope: Type.Optional(Type.Any({ description: "Same shape as a plan scope; validated by dq_core." })),
+}, { additionalProperties: false });
 
 const UserDecision = Type.Object({
   column: ColumnName,
@@ -190,6 +204,38 @@ const VerifyAssertion = Type.Union([
   }, { additionalProperties: false }),
   Type.Object({
     kind: Type.Literal("columns_exist"),
+    columns: VerifyColumns,
+  }, { additionalProperties: false }),
+  Type.Object({
+    kind: Type.Literal("numeric_parse_rate"),
+    columns: VerifyColumns,
+    min_rate: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
+  }, { additionalProperties: false }),
+  Type.Object({
+    kind: Type.Literal("dtype_is"),
+    columns: VerifyColumns,
+    dtype: Type.Union([
+      Type.Literal("string"),
+      Type.Literal("int64"),
+      Type.Literal("decimal"),
+      Type.Literal("boolean"),
+      Type.Literal("datetime"),
+    ]),
+  }, { additionalProperties: false }),
+  Type.Object({
+    kind: Type.Literal("no_sentinels"),
+    columns: VerifyColumns,
+  }, { additionalProperties: false }),
+  Type.Object({
+    kind: Type.Literal("no_case_variants"),
+    columns: VerifyColumns,
+  }, { additionalProperties: false }),
+  Type.Object({
+    kind: Type.Literal("row_delta_eq"),
+    value: Type.Integer(),
+  }, { additionalProperties: false }),
+  Type.Object({
+    kind: Type.Literal("protected_unchanged"),
     columns: VerifyColumns,
   }, { additionalProperties: false }),
 ]);
@@ -330,8 +376,11 @@ export function buildDqTools(backend: DqToolBackend) {
       label: "Verify",
       description:
         "Assert facts about a version without changing anything. At least one assertion is required; " +
-        "only these kinds are supported: `row_count_leq` ({kind,value}), and `unique` / `no_nulls` / " +
-        "`columns_exist` ({kind,columns}). Anything else is rejected. Use it to confirm that a committed " +
+        "only these kinds are supported: `row_count_leq` ({kind,value}); `unique` / `no_nulls` / " +
+        "`columns_exist` / `no_sentinels` / `no_case_variants` / `protected_unchanged` ({kind,columns}); " +
+        "`numeric_parse_rate` ({kind,columns,min_rate?}); `dtype_is` ({kind,columns,dtype}); and " +
+        "`row_delta_eq` ({kind,value}, against the imported source). Anything else is rejected. " +
+        "Use it to confirm that a committed " +
         "change actually did what you claimed. `ok: true` means only that the listed assertions passed; " +
         "it does not establish data quality.",
       promptSnippet: "verify — assert facts about a version.",
@@ -349,7 +398,9 @@ export function buildDqTools(backend: DqToolBackend) {
         "This is information only: it is never an approval and it never commits anything. " +
         "Do not ask for facts you can obtain with inspect/profile/detect; cite those calls in checked " +
         "as their exact tool_call_id strings (for example toolu_01ab...), never a description. " +
-        "Options must describe consequences. A non-blocking question needs a conservative default.",
+        "Options must describe consequences. A non-blocking question needs a conservative default. " +
+        "Never write a row or cell count yourself: attach estimate {op,keys,keep} or {op,scope} and the host " +
+        "computes it from the current version, then shows it on the question card.",
       promptSnippet: "ask_user — ask the human a structured clarification; never an approval.",
       parameters: Type.Object({
         kind: Type.Union([
@@ -375,10 +426,17 @@ export function buildDqTools(backend: DqToolBackend) {
         options: Type.Array(
           Type.Object({
             label: Type.String({ minLength: 1, maxLength: 120 }),
-            effect: Type.String({ minLength: 1, maxLength: 240 }),
+            effect: Type.String({
+              minLength: 1,
+              maxLength: 240,
+              description:
+                "What choosing this option does, in prose. Must not contain a computed count " +
+                "(three or more digits); use estimate and the host fills the numbers from the current version.",
+            }),
             recommended: Type.Optional(Type.Boolean()),
             writes: Type.Optional(Type.Boolean()),
             decision: Type.Optional(UserDecision),
+            estimate: Type.Optional(AskUserEffectEstimate),
           }, { additionalProperties: false }),
           { minItems: 2, maxItems: 4 },
         ),

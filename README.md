@@ -4,6 +4,10 @@
 
 四人课程项目：构建一个自主完成表格数据质量分析与预处理、并支持一个分类或聚类任务的智能体。
 
+## 第 10 组课程项目材料
+
+课程项目的[实验数据、复现步骤和运行记录](./course-submission/README.md)可从本仓库查阅。
+
 ## 当前状态
 
 - 架构：Pi + A-lite，已确定基础闭环。
@@ -69,7 +73,36 @@ $env:TEMP = "$root\.tools\tmp"; $env:TMP = $env:TEMP
 node "$root\agent\src\cli.ts" --workspace "$root\workspace\my-run" --model "provider/model-id" --mode review
 ```
 
+## 数据质量报告
+
+在装有报告依赖的项目 Python 环境中运行。若首次安装，可执行 `python -m pip install -e ".[report]"`。
+
+```powershell
+python scripts/quality_report.py --csv tests/fixtures/a2-small.csv --out-dir .tmp/quality-report-orders
+python scripts/quality_report.py --workspace workspace/a2-run-04 --out-dir .tmp/quality-report-comparison
+```
+
+CSV 入口生成单次体检。工作区入口默认比较导入版本和当前 HEAD，可用 `--before`、`--after` 固定版本，使用 `--numeric` 显式指定跨版本一致的数值列。输出包括可离线打开的 `report.html`、`metrics.json` 和独立 PNG 图表。历史 CLI 日志用 `--audit` 接入。需要留存比较结果时，通过 `--save-candidate` 将候选版另存为 CSV 附件。
+
+## 五行订单演示
+
+在仓库根目录启动，本地浏览器会打开试用页面。保留启动窗口即可，默认地址为 [127.0.0.1:8765](http://127.0.0.1:8765)。
+
+```powershell
+.\.conda\python.exe scripts\demo-orders.py --open
+```
+
+本地固定流程会先展示一个包含姓名改动的提案。拒绝后，用卡片上的审批码批准只处理邮箱的修订提案。预览、提交和验证都由现有 Python 内核执行。完成后可以下载结果 CSV 和报告，服务器也会在 `.tmp/order-demo/` 保存每次试用的工作区和结果。页面上的「重新开始」会载入一份新的原表。
+
 ## 验证
+
+日常改动后可先跑演示回归。它使用本地固定响应的模拟模型和临时工作区，无需 API 密钥、交互输入或手动逐项检查。覆盖五行订单样例的拒绝、改提案、批准和结果核对，也检查澄清、差异导出、CSV 导出、回滚以及审批卡和报告。每次都会在 `.tmp/demo-check-*` 保存两份日志，任一组失败时命令返回非零。
+
+```powershell
+.\.conda\python.exe scripts\check-demo.py
+```
+
+真实模型临场表现由单独的交互试用观察。
 
 ```powershell
 .\.conda\python.exe -m compileall -q src tests

@@ -13,6 +13,7 @@ import pandas as pd
 
 from . import knn as knn_core
 from .cell_text import classify_numeric_text, is_sentinel
+from .column_contract import amplification, duplicate_delta, evaluate_postcondition
 from .contracts import OPS
 from .dates import analyze_date_format
 from .errors import fail
@@ -321,6 +322,68 @@ def extract_number(frame: pd.DataFrame, schema: dict[str, str], params: dict[str
             return value
 
         frame.loc[mask, column] = frame.loc[mask, column].map(one)
+
+
+def canonicalize_categories(frame: pd.DataFrame, schema: dict[str, str], params: dict[str, Any], mask: pd.Series) -> dict[str, Any]:
+    """Rewrite minority spellings to their group's dominant spelling.
+
+    This is *not* ``normalize_text(casefold)``.  Case-folded text is used only
+    as a comparison key; the replacement value is an existing spelling taken
+    from the same column.  Cells already using the dominant spelling are not
+    rewritten, so the change count reflects the real number of variants.
+    """
+    from collections import Counter
+
+    column = params["column"]
+    _require_column(frame, column)
+    series = frame.loc[mask, column]
+    groups: dict[str, list[str]] = {}
+    for value in series.tolist():
+        if not isinstance(value, str):
+            continue
+        text = value
+        if text.strip() == "":
+            continue
+        key = re.sub(r"\s+", " ", text.strip().casefold())
+        groups.setdefault(key, []).append(text)
+    mapping: dict[str, str] = {}
+    details: list[dict[str, Any]] = []
+    ties: list[dict[str, Any]] = []
+    for key, values in groups.items():
+        counts = Counter(values)
+        if len(counts) <= 1:
+            continue
+        ordered = counts.most_common()
+        if len(ordered) > 1 and ordered[0][1] == ordered[1][1]:
+            ties.append({
+                "key": key,
+                "counts": {value: count for value, count in ordered[:5]},
+            })
+            continue
+        target = ordered[0][0]
+        for value, count in ordered:
+            if value != target:
+                mapping[value] = target
+                details.append({"from": value, "to": target, "count": count, "key": key})
+    if ties:
+        fail(
+            "ambiguous_majority",
+            "no spelling has a strict majority; a human must choose the canonical form",
+            column=column,
+            tie_groups=ties[:5],
+        )
+    if not mapping:
+        fail("no_effect", "no minority spelling exists in this scope", column=column)
+    frame.loc[mask, column] = series.map(lambda value: mapping.get(value, value) if isinstance(value, str) else value)
+    schema[column] = "string"
+    details.sort(key=lambda item: (-item["count"], item["from"]))
+    return {
+        "column": column,
+        "mapped_values": len(mapping),
+        "groups": details[:20],
+        "group_count": len(details),
+        "tie_groups": [],
+    }
 
 
 def _blank_text(series: pd.Series) -> pd.Series:
@@ -975,6 +1038,8 @@ def run_plan(state: DataState, steps: list[dict[str, Any]], evidence: dict[str, 
             parse_datetime(frame, schema, params, mask)
         elif op == "map_categories":
             map_categories(frame, schema, params, mask)
+        elif op == "canonicalize_categories":
+            op_stats = canonicalize_categories(frame, schema, params, mask)
         elif op == "convert_unit":
             convert_unit(frame, schema, params, mask)
         elif op == "fill_constant":
@@ -1043,10 +1108,43 @@ def run_plan(state: DataState, steps: list[dict[str, Any]], evidence: dict[str, 
                         "before_distinct": int(before_values.nunique()),
                         "after_distinct": int(after_values.nunique()),
                     })
+        merges_categories = op == "canonicalize_categories" or (
+            op == "normalize_text" and "casefold" in (params.get("operations") or [])
+        )
+        if merges_categories and summary["changed_cells"]:
+            amp = amplification(before, frame, params["column"], int(summary["changed_cells"]))
+            entry_extra = {"amplification": amp}
+            if amp["ratio"] > 1.5:
+                flags.append({
+                    "code": "change_amplification",
+                    "message": "this step rewrote more cells than the variants it was meant to merge",
+                    "step_id": step["step_id"],
+                    "column": params["column"],
+                    "ratio": amp["ratio"],
+                    "changed_cells": amp["changed_cells"],
+                    "minority_cells": amp["minority_cells"],
+                    "waiver_required": amp["ratio"] > 3,
+                })
+        elif op == "drop_duplicates":
+            entry_extra = {"duplicate_delta": duplicate_delta(before, frame, [str(item) for item in params.get("keys", [])], str(params.get("keep", "first")))}
+        else:
+            entry_extra = {}
+        postcondition = evaluate_postcondition(step, before, frame, mask)
+        if not postcondition["ok"]:
+            fail(
+                "postcondition_failed",
+                "an operation did not produce the effect it declared",
+                step_id=step["step_id"],
+                op=op,
+                failed=[check for check in postcondition["checks"] if not check["ok"]],
+                guidance="fix the plan or split the step; a residual left in the column is a different, waivable finding",
+            )
         entry = {
             "step_id": step["step_id"],
             "op": op,
             "replay_mode": replay_mode,
+            "postcondition": postcondition,
+            **entry_extra,
             "params": dict(params),
             "evidence_ids": list(step["evidence_ids"]),
             "scope_hit_count": hit,

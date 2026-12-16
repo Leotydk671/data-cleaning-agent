@@ -1,11 +1,13 @@
 param(
     [string]$Csv = "tests/fixtures/a2-small.csv",
-    [string]$Model = "xteristic/claude-opus-5-5",
+    [string]$Model = "xteristic/claude-sonnet-5-5",
     [int]$Runs = 5,
     [string]$Root = ".tmp/a2",
     [string]$Task = "",
     [string]$TaskFile = "scripts/a2-task-default.txt",
-    [string]$Python = ".conda\python.exe"
+    [string]$Python = ".conda\python.exe",
+    [string[]]$Protected = @(),
+    [string]$ExpectedCsvSha256 = ""
 )
 
 # Keep this file ASCII-only. Windows PowerShell 5.1 reads BOM-less scripts as
@@ -37,12 +39,31 @@ if ($Runs -lt 1) {
 if (-not (Test-Path -LiteralPath $Python)) {
     throw "Python not found: $Python. Follow docs/operations/cli.md to create .conda."
 }
+$csvPath = $Csv
+if (-not [IO.Path]::IsPathRooted($csvPath)) {
+    $csvPath = Join-Path $repo $csvPath
+}
+if (-not (Test-Path -LiteralPath $csvPath -PathType Leaf)) {
+    throw "CSV not found: $csvPath"
+}
+$csvPath = (Resolve-Path -LiteralPath $csvPath).Path
+$csvHashBefore = (Get-FileHash -LiteralPath $csvPath -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($ExpectedCsvSha256) {
+    $expectedHash = $ExpectedCsvSha256.Trim().ToLowerInvariant()
+    if ($csvHashBefore -ne $expectedHash) {
+        throw "CSV SHA256 mismatch: expected $expectedHash, got $csvHashBefore"
+    }
+}
 if (-not (Test-Path -LiteralPath (Join-Path $repo ".tools\node\node.exe"))) {
     throw "Project-local Node not found: .tools\node\node.exe"
 }
 
 Write-Host "A2 runbook: $Runs real run(s) in review mode"
-Write-Host "CSV: $Csv"
+Write-Host "CSV: $csvPath"
+Write-Host "CSV SHA256: $csvHashBefore"
+if ($Protected.Count -gt 0) {
+    Write-Host ("Protected columns: " + ($Protected -join ", "))
+}
 Write-Host "Model: $Model"
 Write-Host "Root: $Root"
 Write-Host "Approval must be entered by you in this terminal; this script never types a hash."
@@ -56,7 +77,14 @@ for ($index = 1; $index -le $Runs; $index++) {
     }
     New-Item -ItemType Directory -Force -Path $runRoot | Out-Null
     Write-Host "=== Run $index / $Runs ==="
-    & $Python -m dq_core.cli --workspace $workspace --json init --csv $Csv
+    $initArgs = @("-m", "dq_core.cli", "--workspace", $workspace, "--json", "init", "--csv", $csvPath)
+    foreach ($column in $Protected) {
+        if ([string]::IsNullOrWhiteSpace($column)) {
+            throw "Protected column names must be non-empty."
+        }
+        $initArgs += @("--protected", $column)
+    }
+    & $Python @initArgs
     if ($LASTEXITCODE -ne 0) {
         throw "Initialization failed: $workspace"
     }
@@ -73,4 +101,9 @@ for ($index = 1; $index -le $Runs; $index++) {
     Write-Host ""
 }
 
+$csvHashAfter = (Get-FileHash -LiteralPath $csvPath -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($csvHashAfter -ne $csvHashBefore) {
+    throw "The source CSV changed during the runs. Stop and preserve the workspaces: $csvPath"
+}
+Write-Host "CSV unchanged: SHA256 $csvHashAfter"
 Write-Host "A2 runs finished. Raw logs, proposals and reports are under $Root; do not treat counts as a quality score."

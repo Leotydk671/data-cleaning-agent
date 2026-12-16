@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "configuration": {
+    "dataset": "Adult",
+    "seed": 0,
+    "methods": [
+      "magnify",
+      "duplicate",
+      "missing",
+      "format"
+    ],
+    "parameters": {
+      "magnify": {
+        "ratio": 0.02,
+        "factor": 40.0
+      },
+      "duplicate": {
+        "ratio": 0.3
+      },
+      "missing": {
+        "ratio": 0.05
+      },
+      "format": {
+        "ratio": 0.05
+      }
+    },
+    "original_rows": 32561,
+    "test_rows": 16281,
+    "columns": [
+      "age",
+      "workclass",
+      "fnlwgt",
+      "education",
+      "education-num",
+      "marital-status",
+      "occupation",
+      "relationship",
+      "race",
+      "sex",
+      "capital-gain",
+      "capital-loss",
+      "hours-per-week",
+      "native-country",
+      "income"
+    ],
+    "numeric": [
+      "age",
+      "fnlwgt",
+      "education-num",
+      "capital-gain",
+      "capital-loss",
+      "hours-per-week"
+    ],
+    "categorical": [
+      "workclass",
+      "education",
+      "marital-status",
+      "occupation",
+      "relationship",
+      "race",
+      "sex",
+      "native-country"
+    ],
+    "sources": {
+      "adult.data": "5b00264637dbfec36bdeaab5676b0b309ff9eb788d63554ca0a249491c86603d",
+      "adult.test": "a2a9044bc167a35b2361efbabec64e89d69ce82d9790d2980119aac5fd7e9c05",
+      "load_data.py": "2ee83783306cb8efa6f925149325a4d7f9f3696b217f0d099f2c458c42a25565",
+      "pollute.py": "d73793551c9bff06b45905eb6dad0a6b4d73251a0a8f7ca4502d390173cbaefd",
+      "clean.py": "3935a064e9bcdff4b5e028666df86df158b836f0a3012b987b68b0b7123d5ec9",
+      "classify_and_plot.py": "0170f6f91ed727e62133f0884ec8ac55414e0614984b8d14551eaefb7c107b28"
+    },
+    "versions": {
+      "numpy": "1.26.4",
+      "pandas": "2.2.2",
+      "scikit-learn": "1.4.2"
+    }
+  },
+  "observed": {
+    "magnified_rows": 651,
+    "duplicate_rows_appended": 9768,
+    "new_null_cells": 30086,
+    "numeric_unit_cells": 12894,
+    "categorical_values_changed_in_format_step": 17192,
+    "exact_duplicate_rows_in_input": 618
+  },
+  "input_rows": 42980,
+  "input_sha256": "2f8daaa05c8f6e9eba03cbfeeaf22b5aa0f0057ad74f2e50e8706dc4332738b9"
+}

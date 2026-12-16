@@ -35,7 +35,7 @@ dq --workspace .dq status
 
 | 命令 | 作用 | 是否改 HEAD |
 | :--- | :--- | :--- |
-| `init --csv <path>` | 从 CSV 建立工作区、base 版本和 `INIT` 事件 | 否 |
+| `init --csv <path> [--protected <column>]` | 从 CSV 建立工作区、base 版本和 `INIT` 事件；`--protected` 可重复，登记 Agent 不得写入的列 | 否 |
 | `status` | 显示 HEAD、版本、事件数、提案和缺少证据生成器的算子 | 否 |
 | `propose --script <file> --mode guarded` | 按脚本执行只读工具和 `propose_plan`，生成预览 | 否 |
 | `diff <proposal_id>` | 展示经过宿主重新校验的预览、风险、影响和变更清单 | 否 |
@@ -109,7 +109,7 @@ node "$root\agent\src\cli.ts" `
 
 若选项带有结构化决定（`decision`：列名 + 领域边界或确认修改），选择它时宿主会先记录一条 `user_decision` 证据，再把 `decision_id` 交给模型；自由文本、`skip` 和空行回退都不会产生结构化决定。模型不能自己写这条证据。
 
-事件日志写在 `<workspace>/.state/agent-cli/<run_id>.jsonl`，退出时打印路径；同目录的 `<run_id>.decisions.md` 是每个问题的决策摘要。日志记录用户消息、工具调用、澄清问答、审批决定、提交/回滚和退出状态；不记录审批 token，也不记录单元格值。
+事件日志写在 `<workspace>/.state/agent-cli/<run_id>.jsonl`，退出时打印路径；同目录的 `<run_id>.decisions.md` 是每个问题的决策摘要。日志记录用户消息、工具调用、澄清问答、审批决定、提交/回滚和退出状态；每次 assistant 消息还会写一条 `model.usage`，记录 provider 报告的输入/输出/缓存 token。它不记录审批 token，也不记录单元格值；token 暂不折算成金额。
 
 退出码：
 
@@ -121,14 +121,28 @@ node "$root\agent\src\cli.ts" `
 
 `--once` 不会把模型失败吞成 0：批次实验和脚本可以直接用退出码判断这一轮是否成功。
 
-### 3.1 跨平台说明（Windows / Linux / macOS）
+### 3.1 终端界面与按键（真实 TTY）
+
+当标准输入和标准输出都是真实 TTY 时，智能体 CLI 自动使用富终端界面（alt-screen）；它仍然只调用原来的审批、问题、状态和导出渲染器，只增加配色、边框、分组和滚动交互，不改变任何安全语义。
+
+- **默认信息层级**：默认画面只保留对话、紧凑工具行和决策卡。审批卡默认只给做出决定所需的信息：风险等级、数据集与行列、影响单元格与 `preview_hash` 前缀、写入目标、最多 3 条步骤摘要、风险代码与说明、最多 3 条变更样本，以及单行批准/拒绝指引。完整 `proposal_id`、`base_version`、证据图例、完整步骤与变更清单、卡片摘要哈希和 `查看：` 命令默认收进详情。
+- **详情与工具折叠**：工具调用默认折叠为一行（参数摘要 → 结果摘要 · 耗时）；`propose_plan` 等待人工审批时显示“等待审批…”，等待时间不计入工具耗时。按 `Ctrl+O` 全局展开/折叠工具参数、结果详情和审批卡完整技术字段；工具详情单次最多 28 行，其余指向事件日志。
+- **动态提示栏**：快捷键与当前上下文可用命令集中在底部提示栏，随主提示符、审批、回答、确认和运行中状态切换；正文不再重复命令速查或中间态提示，模型运行中只保留 `Ctrl+C 中止`。
+- **颜色与卡片**：采用低饱和语义色和中性边框；风险等级、成功/失败、错误、旧值/新值才使用强调色，卡片外框统一为中性色，避免整屏抢眼。
+- **滚动与跳转**：`Ctrl+End` 快速回到底部并继续跟随输出；向上滚动离开底部后会出现可点击的“回到最新”提示。`Ctrl+Home` 到顶部，`PageUp`/`PageDown` 翻页，鼠标滚轮滚动，`Ctrl+Shift+F` 在会话记录中搜索，`Ctrl+Up`/`Ctrl+Down` 在用户提问之间跳转。
+- **输入与中断**：`Ctrl+C` 在主提示符有草稿时先清空草稿；空草稿或 `Ctrl+D` 按 EOF 退出会话。在审批、回答或确认提示符下按 `Ctrl+C`/空输入 `Ctrl+D` 会走已有的 EOF 语义（保守拒绝、取消问题或取消确认），不会批准或写入。模型运行中按 `Ctrl+C` 等同于 SIGINT（中止并退出码 130）。
+- **纯文本回退**：管道、重定向、测试中注入 `CliIO`，以及 `--help`/`tty_required` 都保持原来的纯文本输出，不添加 ANSI 控制序列；`agent/test/terminal-ui.test.ts` 用假终端验证了输入提交、`Ctrl+O`、`Ctrl+C` 和退出恢复。
+
+退出 alt-screen 时会把当前会话恢复到主屏，事件日志与决策记录路径仍会打印。配色和鼠标行为尚未在每种终端（Windows Terminal、VS Code 终端、macOS Terminal 等）逐一人工验收，若终端不支持鼠标捕获可用键盘滚动。
+
+### 3.2 跨平台说明（Windows / Linux / macOS）
 
 - **Python 解释器**：`--python` 优先；未指定时 `DQ_PYTHON` 优先，其次项目内 `.conda`（Windows 是 `python.exe`，其他平台是 `bin/python3`），最后才用 PATH 上的 `python`（Windows）或 `python3`（macOS/Linux）。Node 测试更严格：只认 `DQ_PYTHON` 或项目内 `.conda`，都没有就直接报错，避免用错解释器后只看到难懂的 `ModuleNotFoundError`。
 - **Node 版本**：需要 22.18 以上（直接运行 TypeScript 依赖类型剥离）。macOS/Linux 建议用 nvm 安装 Node 22；`npm ci` 不要加 `sudo`。
 - **macOS 跑测试**：如果 Python 不在项目 `.conda`，先 `export DQ_PYTHON="$(which python3)"`，再在 `agent/` 目录执行 `npm ci && npm test`。
 - **diff 查看提示**：Windows 提示 `notepad`，macOS 提示 `open -t`，Linux 提示 `xdg-open`；只打印命令，不自动打开。
 - **CI 覆盖**：目前是 Windows + Ubuntu 两个系统；macOS 尚未纳入 CI，Mac 开发者按上面的 `DQ_PYTHON` 方式指定解释器即可。
-### 3.2 导出（transport export）
+### 3.3 导出（transport export）
 
 导出是宿主专属动作，模型没有写文件工具。当前只有 **transport export**：它保证“导出的字节与当前 HEAD 一致、且没有未决写入”，不保证表已经干净，也不生成 `cleaned.columns.json` 或 `patch.parquet`。
 
@@ -158,7 +172,7 @@ dq --workspace .dq export --output .\out\cleaned.csv `
 报告包含 HEAD、数据集、行列数、表哈希、逐列输入/导出哈希、每项检查、verify 历史、detect 覆盖范围与局限、提案分类、提交链、审批记录（不含 token）、豁免和 `limitations`。`ROLE_LABEL`、`ROLE_PROTECTED`、`TYPE_NUMERIC`、`TYPE_CATEGORICAL`、`RID_MAPPING` 因为没有 role 元数据，状态是 `not_checked`；不要把它当成绿色。
 
 智能体 CLI 里的人类命令是 `/export <path>`，走同一套 Python 闸门；失败时终端显示被阻断的检查，不会提交或修改 HEAD。
-### 3.3 逐格补丁（patch）
+### 3.4 逐格补丁（patch）
 
 每个 commit 版本在 `store/versions/<version>/patch.parquet` 保存逐格补丁。补丁由宿主对“步骤前表 / 步骤后表”做 diff 生成，模型不能读写；审批哈希覆盖 `patch_sha256`，提交时会重算并核对。
 

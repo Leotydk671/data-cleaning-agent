@@ -1,0 +1,196 @@
+{
+  "schema_version": 1,
+  "experiment": "adult-four-pollutions-v1",
+  "input": {
+    "schema_version": 1,
+    "configuration": {
+      "dataset": "Adult",
+      "seed": 0,
+      "methods": [
+        "magnify",
+        "duplicate",
+        "missing",
+        "format"
+      ],
+      "parameters": {
+        "magnify": {
+          "ratio": 0.02,
+          "factor": 40.0
+        },
+        "duplicate": {
+          "ratio": 0.3
+        },
+        "missing": {
+          "ratio": 0.05
+        },
+        "format": {
+          "ratio": 0.05
+        }
+      },
+      "original_rows": 32561,
+      "test_rows": 16281,
+      "columns": [
+        "age",
+        "workclass",
+        "fnlwgt",
+        "education",
+        "education-num",
+        "marital-status",
+        "occupation",
+        "relationship",
+        "race",
+        "sex",
+        "capital-gain",
+        "capital-loss",
+        "hours-per-week",
+        "native-country",
+        "income"
+      ],
+      "numeric": [
+        "age",
+        "fnlwgt",
+        "education-num",
+        "capital-gain",
+        "capital-loss",
+        "hours-per-week"
+      ],
+      "categorical": [
+        "workclass",
+        "education",
+        "marital-status",
+        "occupation",
+        "relationship",
+        "race",
+        "sex",
+        "native-country"
+      ],
+      "sources": {
+        "adult.data": "5b00264637dbfec36bdeaab5676b0b309ff9eb788d63554ca0a249491c86603d",
+        "adult.test": "a2a9044bc167a35b2361efbabec64e89d69ce82d9790d2980119aac5fd7e9c05",
+        "load_data.py": "2ee83783306cb8efa6f925149325a4d7f9f3696b217f0d099f2c458c42a25565",
+        "pollute.py": "d73793551c9bff06b45905eb6dad0a6b4d73251a0a8f7ca4502d390173cbaefd",
+        "clean.py": "3935a064e9bcdff4b5e028666df86df158b836f0a3012b987b68b0b7123d5ec9",
+        "classify_and_plot.py": "0170f6f91ed727e62133f0884ec8ac55414e0614984b8d14551eaefb7c107b28"
+      },
+      "versions": {
+        "numpy": "1.26.4",
+        "pandas": "2.2.2",
+        "scikit-learn": "1.4.2"
+      }
+    },
+    "observed": {
+      "magnified_rows": 651,
+      "duplicate_rows_appended": 9768,
+      "new_null_cells": 30086,
+      "numeric_unit_cells": 12894,
+      "categorical_values_changed_in_format_step": 17192,
+      "exact_duplicate_rows_in_input": 618
+    },
+    "input_rows": 42980,
+    "input_sha256": "2f8daaa05c8f6e9eba03cbfeeaf22b5aa0f0057ad74f2e50e8706dc4332738b9"
+  },
+  "fixed_cleaning": {
+    "清洗前行数": 42980,
+    "清洗后行数": 41230,
+    "删掉的重复行": 1750,
+    "填补前无法解析的数值格子": 25333,
+    "分箱改动的格子": 6666
+  },
+  "agent_candidate": {
+    "version": "v_7c393b6a9cdfe20f267d6a48",
+    "model": "deepseek/deepseek-flash",
+    "audit": "run_20261214151333_bb639217.jsonl",
+    "audit_sha256": "869bab457ddc64a0f21e93b7d38e7cfd2f5474181750717ec522e44041aa9f37",
+    "candidate_sha256": "65407ade5a77b18c2854720a8d9b34b59ce85bc4aa435384ec743969786cd0ee"
+  },
+  "results": [
+    {
+      "arm": "A",
+      "model": "逻辑回归",
+      "status": "measured",
+      "train_rows": 32561,
+      "macro_f1": 0.7821958733341083,
+      "accuracy": 0.8530188563356059,
+      "positive_f1": 0.6579962841217665,
+      "roc_auc": 0.9054775001615265,
+      "fit_seconds": 0.4695
+    },
+    {
+      "arm": "A",
+      "model": "决策树",
+      "status": "measured",
+      "train_rows": 32561,
+      "macro_f1": 0.7793423543887997,
+      "accuracy": 0.858055402002334,
+      "positive_f1": 0.6475522342534695,
+      "roc_auc": 0.8942855108655493,
+      "fit_seconds": 0.4178
+    },
+    {
+      "arm": "B",
+      "model": "逻辑回归",
+      "status": "measured",
+      "train_rows": 42980,
+      "macro_f1": 0.7656025944711755,
+      "accuracy": 0.8436213991769548,
+      "positive_f1": 0.6303716608594657,
+      "roc_auc": 0.8920401375765525,
+      "fit_seconds": 1.5104
+    },
+    {
+      "arm": "B",
+      "model": "决策树",
+      "status": "measured",
+      "train_rows": 42980,
+      "macro_f1": 0.7825548507313557,
+      "accuracy": 0.8528960137583687,
+      "positive_f1": 0.6588805013530836,
+      "roc_auc": 0.8931248733664666,
+      "fit_seconds": 1.4252
+    },
+    {
+      "arm": "C",
+      "model": "逻辑回归",
+      "status": "measured",
+      "train_rows": 41230,
+      "macro_f1": 0.770629548091045,
+      "accuracy": 0.8479208893802592,
+      "positive_f1": 0.6374816983894582,
+      "roc_auc": 0.8977477370104052,
+      "fit_seconds": 1.419
+    },
+    {
+      "arm": "C",
+      "model": "决策树",
+      "status": "measured",
+      "train_rows": 41230,
+      "macro_f1": 0.7925232312394501,
+      "accuracy": 0.8611264664332657,
+      "positive_f1": 0.6732186732186732,
+      "roc_auc": 0.8965588611481734,
+      "fit_seconds": 0.8724
+    },
+    {
+      "arm": "D",
+      "model": "逻辑回归",
+      "status": "measured",
+      "train_rows": 40271,
+      "macro_f1": 0.7669190778731656,
+      "accuracy": 0.845095510103802,
+      "positive_f1": 0.6319322825452423,
+      "roc_auc": 0.8927251139100653,
+      "fit_seconds": 0.7022
+    },
+    {
+      "arm": "D",
+      "model": "决策树",
+      "status": "measured",
+      "train_rows": 40271,
+      "macro_f1": 0.791798842436367,
+      "accuracy": 0.8505005835022419,
+      "positive_f1": 0.681246726034573,
+      "roc_auc": 0.8941880932173354,
+      "fit_seconds": 0.634
+    }
+  ]
+}

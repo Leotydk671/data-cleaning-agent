@@ -16,15 +16,16 @@ import pyarrow.parquet as pq
 from .approval_view import build_approval_view
 from .contracts import EVIDENCE_ID, ENGINE_VERSION, GENERATED_EVIDENCE_KINDS, OPS, OPSET_VERSION, PROPOSAL_ID, PROTOCOL_VERSION, require_exact_keys, validate_plan
 from .cell_text import classify_numeric_text, sentinel_key
+from .column_contract import audit_column, audit_columns, infer_contract, infer_contracts, sentinel_with_suffix
 from .dates import analyze_date_format
 from .errors import fail
 from .model_view import build_model_view
 from .near_duplicate import detect_near_duplicates
-from .ops import run_plan, written_columns
+from .ops import run_plan, scope_mask, written_columns
 from .outlier_guard import candidate_cells, evaluate_outlier_writes
 from .outliers import detect_outlier_candidates
 from .patch import PATCH_FILE, PatchCapture, read_patch_bytes, write_patch
-from .table import DataState, diff_frames, table_hash, write_parquet
+from .table import DataState, canonical_cell, diff_frames, table_hash, write_parquet
 from .util import atomic_write_json, file_lock, read_json, safe_join, safe_text, sha256_file, sha256_json, sha256_text, utc_now, utc_now_iso
 from .workspace import Workspace
 
@@ -39,6 +40,9 @@ DETECTED_ISSUE_KINDS = (
     "ambiguous_numeric_text",
     "case_variant_categories",
     "missing_sentinel_candidate",
+    "sentinel_with_suffix",
+    "numeric_residual",
+    "numeric_format_mixed",
     "duplicate_rows",
     "near_duplicate_rows",
     "near_duplicate_unresolved",
@@ -65,11 +69,14 @@ INFORMATIONAL_ISSUE_KINDS = frozenset({
     "unparsable_numeric_text",
     "case_variant_categories",
     "missing_sentinel_candidate",
+    "sentinel_with_suffix",
+    "numeric_format_mixed",
     "duplicate_rows",
     "near_duplicate_rows",
     "outlier_candidates",
 })
 UNRESOLVED_ISSUE_KINDS = frozenset({
+    "numeric_residual",
     "ambiguous_numeric_text",
     "near_duplicate_unresolved",
 })
@@ -655,6 +662,60 @@ class AgentSession:
                 issues.append({"column": column, "issue": "surrounding_whitespace"})
             if len(raw_values) and raw_values.map(lambda value: bool(re.fullmatch(r"0\d+", value))).any():
                 issues.append({"column": column, "issue": "leading_zero_identifier"})
+            sentinel_counts: dict[str, int] = {}
+            sentinel_cells = 0
+            for item in values:
+                key = sentinel_key(item)
+                if key is not None:
+                    sentinel_counts[key] = sentinel_counts.get(key, 0) + 1
+                    sentinel_cells += 1
+            # A numeric column can hide sentinel+unit cells ("nan 单位") that
+            # carry no digits at all.  They are invisible to every
+            # digit-oriented rule, so scan for the shape directly.
+            suffixed = sentinel_with_suffix(series)
+            if suffixed:
+                issues.append({
+                    "column": column,
+                    "issue": "sentinel_with_suffix",
+                    "count": len(suffixed),
+                    "samples": [safe_text(text, 60) for _, text in suffixed[:3]],
+                })
+            data_total = total - sentinel_cells
+            clean_cells = kind_counts["clean"]
+            if data_total and (clean_cells + kind_counts["extractable"]) / data_total >= 0.9 and clean_cells < data_total:
+                residual_values = []
+                for item, kind in zip(values, kinds):
+                    if kind == "clean" or sentinel_key(item) is not None:
+                        continue
+                    residual_values.append(item)
+                if residual_values:
+                    residual_kinds: dict[str, int] = {}
+                    for kind in ("extractable", "ambiguous", "date_like", "identifier", "not_numeric"):
+                        found = int((kinds == kind).sum())
+                        if found:
+                            residual_kinds[kind] = found
+                    issues.append({
+                        "column": column,
+                        "issue": "numeric_residual",
+                        "count": len(residual_values),
+                        "parse_rate": round(clean_cells / data_total, 6),
+                        "residual_kinds": residual_kinds,
+                        "samples": [safe_text(item, 60) for item in residual_values[:3]],
+                    })
+            integer_cells = int(
+                values[kinds == "clean"].map(lambda value: bool(re.fullmatch(r"[+-]?\d+", value))).sum()
+            )
+            decimal_cells = int(
+                values[kinds == "clean"].map(lambda value: bool(re.fullmatch(r"[+-]?\d+\.\d+", value))).sum()
+            )
+            if integer_cells and decimal_cells:
+                issues.append({
+                    "column": column,
+                    "issue": "numeric_format_mixed",
+                    "count": integer_cells + decimal_cells,
+                    "integer_cells": integer_cells,
+                    "decimal_cells": decimal_cells,
+                })
             if total and numeric_share >= 0.5 and len(extractable_values):
                 issues.append({
                     "column": column,
@@ -703,25 +764,19 @@ class AgentSession:
                         "groups": variants,
                         "evidence_id": evidence_id,
                     })
-            if total and numeric_share < 0.5:
-                sentinel_counts: dict[str, int] = {}
-                for item in values:
-                    key = sentinel_key(item)
-                    if key is not None:
-                        sentinel_counts[key] = sentinel_counts.get(key, 0) + 1
-                if sentinel_counts:
-                    evidence_id = self._add_evidence("missing_sentinel_analysis", {
-                        "column": column,
-                        "sentinels": sentinel_counts,
-                        "coverage": 1.0,
-                    }, head, manifest_hash, input_hash)
-                    issues.append({
-                        "column": column,
-                        "issue": "missing_sentinel_candidate",
-                        "count": sum(sentinel_counts.values()),
-                        "sentinels": sorted(sentinel_counts),
-                        "evidence_id": evidence_id,
-                    })
+            if total and sentinel_counts:
+                evidence_id = self._add_evidence("missing_sentinel_analysis", {
+                    "column": column,
+                    "sentinels": sentinel_counts,
+                    "coverage": 1.0,
+                }, head, manifest_hash, input_hash)
+                issues.append({
+                    "column": column,
+                    "issue": "missing_sentinel_candidate",
+                    "count": sum(sentinel_counts.values()),
+                    "sentinels": sorted(sentinel_counts),
+                    "evidence_id": evidence_id,
+                })
         counts = frame.drop(columns=["_rid"]).value_counts(dropna=False)
         duplicate_groups = int((counts > 1).sum())
         duplicate_rows = int(counts[counts > 1].sum())
@@ -814,7 +869,7 @@ class AgentSession:
                 continue
             if issue["issue"] == "missing_or_empty":
                 issue["evidence_id"] = missing_id
-            elif issue["issue"] in {"unparsable_numeric_text", "ambiguous_numeric_text", "surrounding_whitespace"}:
+            elif issue["issue"] in {"unparsable_numeric_text", "ambiguous_numeric_text", "surrounding_whitespace", "numeric_residual", "numeric_format_mixed"}:
                 issue["evidence_id"] = format_id
         unresolved_count = sum(1 for issue in issues if issue["disposition"] == "unresolved")
         return {
@@ -897,6 +952,58 @@ class AgentSession:
             or bool(uncertain)
         )
 
+    def _plan_audit(self, before: pd.DataFrame, after: pd.DataFrame, steps: list[dict[str, Any]]) -> dict[str, Any]:
+        """Residual audit for the columns this plan wrote.
+
+        The contract is inferred from the *base* column so the audit measures
+        the result against the shape the data had, not against the model's
+        description of it.
+        """
+        changed: list[str] = []
+        for step in steps:
+            for column in written_columns(step):
+                if column in after.columns and column not in changed:
+                    changed.append(column)
+        contracts = infer_contracts(before, changed)
+        audit = audit_columns(after, contracts, changed)
+        audit["scope"] = "changed_columns_after_plan"
+        return audit
+
+    def _complete_plan_flags(
+        self,
+        flags: list[dict[str, Any]],
+        steps: list[dict[str, Any]],
+        evidence: dict[str, dict[str, Any]],
+        patch_rows: list[dict[str, Any]],
+        plan_audit: dict[str, Any],
+        base_version: str,
+        base_manifest_hash: str,
+        input_hash: str,
+    ) -> list[dict[str, Any]]:
+        completed = list(flags)
+        outlier_records = self._outlier_records(base_version, base_manifest_hash, input_hash)
+        outlier_cell_set, outlier_bounds = candidate_cells(outlier_records)
+        outlier_flag = evaluate_outlier_writes(
+            patch_rows,
+            steps,
+            evidence,
+            outlier_cell_set,
+            outlier_bounds,
+            base_version,
+            input_hash,
+        )
+        if outlier_flag is not None:
+            completed.append(outlier_flag)
+        if plan_audit["residual_total"]:
+            completed.append({
+                "code": "column_contract_residual",
+                "message": "a written column still contains cells the engine cannot read under its contract",
+                "residual_columns": plan_audit["residual_columns"],
+                "residual_total": plan_audit["residual_total"],
+                "waiver_required": True,
+            })
+        return completed
+
     def propose_plan(self, plan: Any) -> dict[str, Any]:
         normalized = validate_plan(plan)
         head, base_manifest_hash, base_state = self._head_snapshot()
@@ -942,20 +1049,18 @@ class AgentSession:
             detail = entry.pop("details", None)
             if detail is not None:
                 step_details[str(entry["step_id"])] = detail
-        outlier_records = self._outlier_records(head, base_manifest_hash, input_hash)
-        outlier_cell_set, outlier_bounds = candidate_cells(outlier_records)
-        outlier_flag = evaluate_outlier_writes(
-            patch_capture.rows,
+        diff_table, diff_summary = diff_frames(base_state.frame, final_state.frame)
+        plan_audit = self._plan_audit(base_state.frame, final_state.frame, normalized["steps"])
+        flags = self._complete_plan_flags(
+            flags,
             normalized["steps"],
-            self._evidence(evidence_ids),
-            outlier_cell_set,
-            outlier_bounds,
+            evidence,
+            patch_capture.rows,
+            plan_audit,
             head,
+            base_manifest_hash,
             input_hash,
         )
-        if outlier_flag is not None:
-            flags.append(outlier_flag)
-        diff_table, diff_summary = diff_frames(base_state.frame, final_state.frame)
         risk, impact = self._risk(normalized["steps"], diff_summary, flags)
         needs_approval = self._needs_approval(risk, {**impact, "flags": flags}, normalized.get("uncertain"))
         data_sha256 = table_hash(final_state.frame)
@@ -986,6 +1091,7 @@ class AgentSession:
             "risk": risk,
             "impact": impact,
             "needs_approval": needs_approval,
+            "audit": plan_audit,
         })
         proposal_id = "prop_" + preview_hash[:24]
         proposal = {
@@ -1009,6 +1115,7 @@ class AgentSession:
             "step_summary": step_stats,
             "step_details": step_details,
             "diff_summary": diff_summary,
+            "audit": plan_audit,
             "flags": flags,
             "needs_approval": needs_approval,
             "patch_sha256": patch_artifact.sha256,
@@ -1077,6 +1184,7 @@ class AgentSession:
             "step_summary": step_stats,
             "step_details": step_details,
             "diff_summary": diff_summary,
+            "audit": plan_audit,
             "flags": flags,
             "patch_sha256": patch_artifact.sha256,
             "patch_cell_count": patch_artifact.cell_count,
@@ -1086,6 +1194,60 @@ class AgentSession:
             "model_view": build_model_view(proposal, approval_view),
             "untrusted_content": True,
         }
+
+    def estimate_effect(self, spec: Any) -> dict[str, Any]:
+        """Engine-side arithmetic for an approval option.
+
+        The model says *what* it intends (drop duplicates on these keys, keep
+        the first).  The host computes *how many rows* that touches.  A model
+        that does the arithmetic itself is guessing at row counts it cannot
+        see exactly.
+        """
+        if not isinstance(spec, dict):
+            fail("invalid_effect_request", "effect spec must be an object")
+        op = spec.get("op")
+        head, _manifest_hash, state = self._head_snapshot()
+        frame = state.frame
+        if op == "drop_duplicates":
+            require_exact_keys(spec, {"op", "keys", "keep"}, "effect spec")
+            keys = spec.get("keys")
+            if not isinstance(keys, list) or not keys or any(not isinstance(item, str) for item in keys):
+                fail("invalid_effect_request", "keys must be a non-empty string list")
+            missing = [item for item in keys if item not in frame.columns]
+            if missing:
+                fail("missing_column", "effect spec refers to missing columns", columns=missing)
+            keep = spec.get("keep", "first")
+            if keep not in {"first", "last"}:
+                fail("invalid_effect_request", "keep must be first or last")
+            counts = frame[keys].value_counts(dropna=False)
+            groups = int((counts > 1).sum())
+            rows = int(counts[counts > 1].sum())
+            to_remove = rows - groups if groups else 0
+            return {
+                "kind": "drop_duplicates",
+                "version": head,
+                "rows_before": int(len(frame)),
+                "duplicate_groups": groups,
+                "duplicate_rows": rows,
+                "rows_to_remove": to_remove,
+                "rows_after": int(len(frame)) - to_remove,
+                "keep": keep,
+                "keys": list(keys),
+                "computed_by": "engine",
+            }
+        if op == "rows_matching":
+            require_exact_keys(spec, {"op", "scope"}, "effect spec")
+            mask = scope_mask(frame, spec.get("scope"))
+            matched = int(mask.sum())
+            return {
+                "kind": "rows_matching",
+                "version": head,
+                "rows_before": int(len(frame)),
+                "matched_rows": matched,
+                "rows_after": int(len(frame)) - matched,
+                "computed_by": "engine",
+            }
+        fail("invalid_effect_request", "supported effect kinds are drop_duplicates and rows_matching", op=str(op)[:40])
 
     def _proposal(self, proposal_id: str) -> dict[str, Any]:
         if not isinstance(proposal_id, str) or not PROPOSAL_ID.match(proposal_id):
@@ -1102,7 +1264,7 @@ class AgentSession:
             "flags", "needs_approval", "patch_sha256", "patch_cell_count", "patch_schema_version",
             "patch_steps", "created_at",
         }
-        optional = {"committed_version", "committed_at", "applied_impact", "step_details"}
+        optional = {"committed_version", "committed_at", "applied_impact", "step_details", "audit"}
         if not isinstance(proposal, dict) or not required.issubset(proposal) or set(proposal) - required - optional:
             fail("proposal_corrupt", "proposal record has an unexpected shape", proposal_id=proposal_id)
         normalized = validate_plan(proposal["plan"])
@@ -1138,7 +1300,7 @@ class AgentSession:
             or not isinstance(proposal.get("patch_steps"), list)
         ):
             fail("proposal_corrupt", "preview content hashes or patch metadata are invalid", proposal_id=proposal_id)
-        expected_preview_hash = sha256_json({
+        preview_payload = {
             "proposal_hash": proposal["proposal_hash"],
             "data_sha256": proposal["preview_data_sha256"],
             "diff_sha256": proposal["preview_diff_sha256"],
@@ -1149,7 +1311,13 @@ class AgentSession:
             "risk": proposal["risk"],
             "impact": proposal["impact"],
             "needs_approval": proposal["needs_approval"],
-        })
+        }
+        # Proposals written before the residual audit existed have no `audit`
+        # key and were hashed without it.  Keep those verifiable instead of
+        # declaring every historical run corrupt.
+        if "audit" in proposal:
+            preview_payload["audit"] = proposal["audit"]
+        expected_preview_hash = sha256_json(preview_payload)
         if proposal["preview_hash"] != expected_preview_hash:
             fail("proposal_corrupt", "proposal preview content does not match its preview hash", proposal_id=proposal_id)
         if proposal["base_manifest_sha256"] != _manifest_hash(self.workspace.manifest(proposal["base_version"])):
@@ -1250,6 +1418,24 @@ class AgentSession:
             replay_patch=approved_patch,
         )
         diff_table, diff_summary = diff_frames(base_state.frame, final_state.frame)
+        plan_audit = self._plan_audit(base_state.frame, final_state.frame, proposal["plan"]["steps"])
+        if "audit" in proposal and plan_audit != proposal["audit"]:
+            fail(
+                "audit_mismatch",
+                "re-executed column contracts differ from the approved preview",
+                expected=proposal["audit"].get("residual_columns"),
+                actual=plan_audit.get("residual_columns"),
+            )
+        flags = self._complete_plan_flags(
+            flags,
+            proposal["plan"]["steps"],
+            evidence,
+            patch_capture.rows,
+            plan_audit,
+            proposal["base_version"],
+            base_manifest_hash,
+            proposal["input_sha256"],
+        )
         risk, impact = self._risk(proposal["plan"]["steps"], diff_summary, flags)
         needs_approval_now = self._needs_approval(risk, {**impact, "flags": flags}, proposal["plan"].get("uncertain"))
         data_sha256 = table_hash(final_state.frame)
@@ -1260,18 +1446,26 @@ class AgentSession:
         )
         if patch_artifact.sha256 != proposal.get("patch_sha256"):
             fail("patch_mismatch", "the re-executed patch differs from the approved patch")
-        preview_hash = sha256_json({
+        preview_step_stats = []
+        for entry in step_stats:
+            sanitized = dict(entry)
+            sanitized.pop("details", None)
+            preview_step_stats.append(sanitized)
+        commit_preview_payload = {
             "proposal_hash": proposal["proposal_hash"],
             "data_sha256": data_sha256,
             "diff_sha256": sha256_json(diff_table.to_pylist()),
             "patch_sha256": patch_artifact.sha256,
-            "step_stats": step_stats,
+            "step_stats": preview_step_stats,
             "diff_summary": diff_summary,
             "flags": flags,
             "risk": risk,
             "impact": impact,
             "needs_approval": needs_approval_now,
-        })
+        }
+        if "audit" in proposal:
+            commit_preview_payload["audit"] = plan_audit
+        preview_hash = sha256_json(commit_preview_payload)
         if preview_hash != proposal["preview_hash"]:
             fail("preview_mismatch", "re-executed preview differs from the approved preview")
         if proposal["needs_approval"] or needs_approval_now:
@@ -1306,6 +1500,15 @@ class AgentSession:
         state = self._state(target_version)
         frame = state.frame
         results = []
+        versions = self.workspace.list_versions()
+        import_version = next(
+            (
+                item["version_id"]
+                for item in versions
+                if item.get("kind") in {"import", "base"}
+            ),
+            versions[0]["version_id"] if versions else None,
+        )
         for assertion in assertions:
             if not isinstance(assertion, dict):
                 fail("invalid_assertion", "assertion must be an object")
@@ -1329,17 +1532,118 @@ class AgentSession:
                 else:
                     ok = present
                 results.append({"kind": kind, "ok": ok, "columns": columns})
+            elif kind in {"numeric_parse_rate", "no_sentinels", "no_case_variants", "dtype_is"}:
+                extra = {"min_rate"} if kind == "numeric_parse_rate" else ({"dtype"} if kind == "dtype_is" else set())
+                require_exact_keys(assertion, {"kind", "columns"} | extra, "verify assertion")
+                columns = assertion.get("columns")
+                if not isinstance(columns, list) or not columns or len(columns) > 100 or any(not isinstance(column, str) for column in columns):
+                    fail("invalid_assertion", "columns must be a non-empty string list", assertion=str(assertion)[:100])
+                missing = [column for column in columns if column not in frame.columns]
+                if missing:
+                    results.append({"kind": kind, "ok": False, "columns": columns, "error": "missing_columns", "missing": missing})
+                    continue
+                if kind == "numeric_parse_rate":
+                    min_rate = assertion.get("min_rate", 0.99)
+                    if not isinstance(min_rate, (int, float)) or isinstance(min_rate, bool) or not 0.0 <= float(min_rate) <= 1.0:
+                        fail("invalid_assertion", "min_rate must be a number between 0 and 1", assertion=str(assertion)[:100])
+                    rates = {}
+                    for column in columns:
+                        audit = audit_column(frame, infer_contract(frame[column], column))
+                        rates[column] = audit["parse_rate"]
+                    ok = all(rate >= float(min_rate) for rate in rates.values())
+                    results.append({"kind": kind, "ok": ok, "columns": columns, "parse_rates": rates, "min_rate": float(min_rate)})
+                elif kind == "dtype_is":
+                    target = assertion.get("dtype")
+                    if target not in {"string", "int64", "decimal", "boolean", "datetime"}:
+                        fail("invalid_assertion", "dtype must be one of string, int64, decimal, boolean, datetime", assertion=str(assertion)[:100])
+                    dtypes = {column: str(frame[column].dtype) for column in columns}
+                    checks = {}
+                    for column in columns:
+                        series = frame[column]
+                        if target == "datetime":
+                            values = [value for value in series.tolist() if not (value is None or value is pd.NA)]
+                            checks[column] = all(isinstance(value, (dt.datetime, pd.Timestamp)) for value in values)
+                        elif target == "int64":
+                            checks[column] = "Int64" in dtypes[column] or dtypes[column].startswith("int")
+                        elif target == "boolean":
+                            checks[column] = dtypes[column] == "boolean" or dtypes[column] == "bool"
+                        else:
+                            checks[column] = dtypes[column] == "object"
+                    results.append({"kind": kind, "ok": all(checks.values()), "columns": columns, "dtype": target, "dtypes": dtypes})
+                elif kind == "no_sentinels":
+                    found = {}
+                    for column in columns:
+                        values = [value for value in frame[column].tolist() if isinstance(value, str)]
+                        count = sum(1 for value in values if sentinel_key(value) is not None)
+                        count += len(sentinel_with_suffix(frame[column]))
+                        if count:
+                            found[column] = count
+                    results.append({"kind": kind, "ok": not found, "columns": columns, "found": found})
+                else:
+                    found = {}
+                    for column in columns:
+                        groups = {}
+                        for value in frame[column].tolist():
+                            if not isinstance(value, str) or value.strip() == "":
+                                continue
+                            key = re.sub(r"\s+", " ", value.strip().casefold())
+                            groups.setdefault(key, set()).add(value)
+                        variants = {key: sorted(values)[:5] for key, values in groups.items() if len(values) > 1}
+                        if variants:
+                            found[column] = variants
+                    results.append({"kind": kind, "ok": not found, "columns": columns, "variants": found})
+            elif kind == "row_delta_eq":
+                require_exact_keys(assertion, {"kind", "value"}, "verify assertion")
+                value = assertion.get("value")
+                if not isinstance(value, int) or isinstance(value, bool):
+                    fail("invalid_assertion", "row_delta_eq needs an integer row delta", assertion=str(assertion)[:100])
+                if import_version is None:
+                    results.append({"kind": kind, "ok": False, "error": "import_version_unavailable"})
+                    continue
+                baseline = len(self._state(import_version).frame)
+                delta = len(frame) - baseline
+                results.append({"kind": kind, "ok": delta == value, "value": value, "actual_delta": delta, "baseline_version": import_version})
+            elif kind == "protected_unchanged":
+                require_exact_keys(assertion, {"kind", "columns"}, "verify assertion")
+                columns = assertion.get("columns")
+                if not isinstance(columns, list) or not columns or any(not isinstance(column, str) for column in columns):
+                    fail("invalid_assertion", "columns must be a non-empty string list", assertion=str(assertion)[:100])
+                if import_version is None:
+                    results.append({"kind": kind, "ok": False, "error": "import_version_unavailable"})
+                    continue
+                baseline = self._state(import_version).frame
+                changed = []
+                for column in columns:
+                    if column not in frame.columns or column not in baseline.columns:
+                        changed.append(column)
+                        continue
+                    left = sha256_json([canonical_cell(value) for value in baseline[column].tolist()])
+                    right = sha256_json([canonical_cell(value) for value in frame[column].tolist()])
+                    if left != right:
+                        changed.append(column)
+                results.append({"kind": kind, "ok": not changed, "columns": columns, "changed": changed, "baseline_version": import_version})
             else:
                 fail(
                     "invalid_assertion",
                     "unsupported verify assertion; supported kinds are "
-                    "row_count_leq, unique, no_nulls, columns_exist",
+                    "row_count_leq, unique, no_nulls, columns_exist, numeric_parse_rate, "
+                    "no_sentinels, no_case_variants, dtype_is, row_delta_eq, protected_unchanged",
                     assertion=str(assertion)[:100],
                 )
+        data_sha = table_hash(frame)
+        for index, item in enumerate(results):
+            item["assertion_id"] = "va_" + sha256_json({
+                "version": target_version,
+                "data_sha256": data_sha,
+                "kind": item.get("kind"),
+                "columns": item.get("columns"),
+                "value": item.get("value"),
+                "index": index,
+            })[:16]
         all_passed = all(item["ok"] for item in results)
         self.workspace.append_verify_record(
             version=target_version,
-            data_sha256=table_hash(frame),
+            data_sha256=data_sha,
             assertions_sha256=sha256_json(assertions),
             assertion_count=len(results),
             ok=all_passed,
@@ -1354,6 +1658,12 @@ class AgentSession:
                 "kind": "assertions_only",
                 "assertion_count": len(results),
                 "does_not_establish": "passing these assertions is not a clean-data certificate; unasserted cells and issues outside the supported assertions are outside this result",
+                "not_assertable": [
+                    "that a value is correct",
+                    "that a distribution is the true one",
+                    "that a flagged row is really an error",
+                    "that an imputed value is plausible",
+                ],
             },
             "content_verified": True,
             "oracle_visible": False,

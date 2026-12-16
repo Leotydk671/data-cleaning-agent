@@ -23,7 +23,7 @@ const MAX_STDOUT_BYTES = 8 * 1024 * 1024;
 const MAX_STDERR_BYTES = 64 * 1024;
 
 export type Autonomy = "review" | "guarded";
-export type BridgeKind = "tool" | "host_approve_commit" | "host_export_preview_diff" | "host_export_dataset" | "host_revert" | "host_status" | "host_record_user_decision";
+export type BridgeKind = "tool" | "host_approve_commit" | "host_export_preview_diff" | "host_export_dataset" | "host_revert" | "host_status" | "host_record_user_decision" | "host_estimate_effect";
 
 export interface PythonBridgeOptions {
   pythonPath: string;
@@ -272,6 +272,21 @@ export class PythonBridge {
       throw new BridgeError("bridge_bad_envelope", "user decision result has the wrong shape", {}, requestId);
     }
     return { evidence_id: body.evidence_id, decision_id: body.decision_id, base_version: body.base_version };
+  }
+
+  /**
+   * Ask the engine for the row arithmetic behind an approval option. The model
+   * declares intent; the host owns the counts.
+   */
+  async estimateEffect(spec: Record<string, unknown>, options: CallOptions = {}): Promise<Record<string, unknown>> {
+    const requestId = this.#nextRequestId();
+    const result = await this.#enqueue(() =>
+      this.#invoke(requestId, "host_estimate_effect", { spec }, true, options.signal),
+    );
+    if (result === null || typeof result !== "object" || Array.isArray(result)) {
+      throw new BridgeError("bridge_bad_envelope", "effect estimate result is not an object", {}, requestId);
+    }
+    return result as Record<string, unknown>;
   }
 
   revert(targetVersion: string, options: RevertOptions = {}): Promise<unknown> {

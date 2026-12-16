@@ -1,0 +1,131 @@
+{
+  "protocol": {
+    "experiment": "adult-four-pollutions-v1-d-deepseek-flash-formal",
+    "mode": "review",
+    "model": "deepseek/deepseek-flash",
+    "task": "请对这个 Adult 训练表进行端到端数据质量检查与清洗，为后续收入分类准备候选版。\n先盘点表结构和问题证据，再分批提出最小处理方案。分别检查缺失、重复、异常或放大副本、格式不一致。证据不足的问题保留并说明理由。\nincome 是受保护标签，不能修改、删除、重编码或用来推断其他字段。列集合保持一致。删行时说明候选来源、判断依据、数量和影响，由用户审批。缺失填补和类别合并也须给出选择依据与可审阅的改动预览。\n每次提交后更新证据。完成时用明确断言核对实际改动和保留范围，并说明仍未解决的问题。当前任务结束后停止。",
+    "limits": {
+      "active_ms": 1500000,
+      "non_cache_tokens": 500000,
+      "model_responses": 50
+    },
+    "task_sha256": "d9c56a5788316c407c80df3fa499f9c068097d8e842d32bb62e984e16449049b",
+    "input_sha256": "2f8daaa05c8f6e9eba03cbfeeaf22b5aa0f0057ad74f2e50e8706dc4332738b9"
+  },
+  "status": {
+    "state": "finished",
+    "active_limit_ms": 1500000,
+    "active_ms": 440434.1,
+    "responses": 19,
+    "non_cache_tokens": 81290,
+    "missing_usage": 0,
+    "pending_approval": null,
+    "pending_question": null,
+    "last_tool": "profile",
+    "stop_reason": null,
+    "exit_code": 0,
+    "audit": "run_20261214151333_bb639217.jsonl",
+    "head": "v_7c393b6a9cdfe20f267d6a48",
+    "source_unchanged": true
+  },
+  "report": {
+    "run_id": "run_20261214151333_bb639217",
+    "model": "deepseek/deepseek-flash",
+    "mode": "review",
+    "prompt_sha256": "0469fa95826da2b7cd9460246de03ba22398bdb8595b4ea4ccfe9111d92793af",
+    "head_at_start": "v_77ec9d8b0859dcd93611ee47",
+    "head_now": "v_7c393b6a9cdfe20f267d6a48",
+    "tools": {
+      "calls": 44,
+      "by_tool": {
+        "ask_user": 2,
+        "detect": 5,
+        "inspect": 3,
+        "profile": 25,
+        "propose_plan": 5,
+        "verify": 4
+      },
+      "errors": 2,
+      "verify_calls": 4,
+      "verify_without_assertions": 0,
+      "verify_unparsed_args": 0,
+      "durations_ms": [
+        2302.0,
+        5737.0,
+        1769.0,
+        2353.0,
+        1624.0,
+        1568.0,
+        1597.0,
+        1656.0,
+        1644.0,
+        1670.0,
+        1628.0,
+        1645.0,
+        1614.0,
+        1663.0,
+        1629.0,
+        1589.0,
+        1585.0,
+        1821.0,
+        200577.0,
+        7980.0,
+        12160.0,
+        2432.0,
+        2268.0,
+        2313.0,
+        2296.0,
+        2344.0,
+        2280.0,
+        2307.0,
+        2342.0,
+        2334.0,
+        239044.0,
+        5330.0,
+        8927.0,
+        7934.0,
+        2671.0,
+        4.0,
+        24088.0,
+        392620.0,
+        4980.0,
+        12803.0,
+        113630.0,
+        5505.0,
+        7787.0,
+        2611.0
+      ],
+      "total_duration_ms": 1104661.0
+    },
+    "usage": {
+      "status": "available",
+      "responses": 19,
+      "available_responses": 19,
+      "missing_responses": 0,
+      "input_tokens": 55329,
+      "output_tokens": 25961,
+      "cache_read_tokens": 788736,
+      "cache_write_tokens": 0,
+      "reasoning_tokens": 14436,
+      "total_tokens": 870026,
+      "non_cache_tokens": 81290
+    },
+    "timing": {
+      "turn_wall_ms": 1216848.0,
+      "approval_wait_ms": [
+        123372.0,
+        161171.0,
+        386934.0,
+        105597.0
+      ],
+      "approval_wait_total_ms": 777074.0,
+      "question_wait_ms": [
+        21839.0
+      ],
+      "question_wait_total_ms": 21839.0,
+      "human_wait_total_ms": 798913.0,
+      "active_ms": 439774.0,
+      "active_excluding_all_human_ms": 417935.0
+    }
+  }
+}

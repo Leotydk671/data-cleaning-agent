@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from dq_core.errors import DQError
+from dq_core.host import HostControl
 from dq_core.outliers import detect_outlier_candidates
 from dq_core.session import AgentSession
 from dq_core.workspace import Workspace
@@ -144,6 +145,9 @@ def test_approve_modify_decision_allows_the_exact_replacement(tmp_path: Path) ->
     outlier_flag = next(flag for flag in proposal["flags"] if flag["code"] == "outlier_candidate_overwrite")
     assert outlier_flag["code"] == "outlier_candidate_overwrite"
     assert outlier_flag["count"] == 1
+    committed = HostControl(workspace).approve_and_commit(session, proposal["proposal_id"])
+    assert committed["version"].startswith("v_")
+    assert str(workspace.load_version().frame["value"].iloc[30]) == "30"
 
 
 def test_domain_bound_decision_allows_a_user_bound(tmp_path: Path) -> None:

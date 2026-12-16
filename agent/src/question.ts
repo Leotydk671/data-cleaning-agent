@@ -37,6 +37,14 @@ export const DEFAULT_LABEL: Record<QuestionDefault, string> = {
 
 export type DecisionKind = "domain_bound" | "approve_modify";
 
+/** Engine-computed arithmetic for an option; the model must not guess these numbers. */
+export interface EffectEstimate {
+  op: "drop_duplicates" | "rows_matching";
+  keys?: string[];
+  keep?: "first" | "last";
+  scope?: unknown;
+}
+
 export interface DecisionPayload {
   column: string;
   kind: DecisionKind;
@@ -51,6 +59,7 @@ export interface AskUserOption {
   recommended?: boolean;
   writes?: boolean;
   decision?: DecisionPayload;
+  estimate?: EffectEstimate;
 }
 
 export interface AskUserRequest {
@@ -159,6 +168,47 @@ export function validateRequest(raw: unknown, ctx: ValidationContext): AskUserRe
     if (options.some((existing) => existing.label === label)) {
       invalid("invalid_options", "option labels must be unique", { label });
     }
+    let estimate: EffectEstimate | undefined;
+    if (option.estimate !== undefined) {
+      const raw = option.estimate;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        invalid("invalid_estimate", "option.estimate must be an object");
+      }
+      const body = raw as Record<string, unknown>;
+      const op = body.op;
+      if (op === "drop_duplicates") {
+        const allowed = new Set(["op", "keys", "keep"]);
+        const unknown = Object.keys(body).filter((key) => !allowed.has(key));
+        if (unknown.length) invalid("invalid_estimate", "drop_duplicates estimate has unknown fields", { fields: unknown });
+        const keys = body.keys;
+        if (!Array.isArray(keys) || !keys.length || keys.some((item) => typeof item !== "string")) {
+          invalid("invalid_estimate", "estimate.keys must be a non-empty string list");
+        }
+        const keep = body.keep ?? "first";
+        if (keep !== "first" && keep !== "last") {
+          invalid("invalid_estimate", "estimate.keep must be first or last");
+        }
+        estimate = { op, keys: keys as string[], keep };
+      } else if (op === "rows_matching") {
+        const allowed = new Set(["op", "scope"]);
+        const unknown = Object.keys(body).filter((key) => !allowed.has(key));
+        if (unknown.length) invalid("invalid_estimate", "rows_matching estimate has unknown fields", { fields: unknown });
+        if (!body.scope || typeof body.scope !== "object") {
+          invalid("invalid_estimate", "estimate.scope must be an object");
+        }
+        estimate = { op, scope: body.scope };
+      } else {
+        invalid("invalid_estimate", "estimate.op must be drop_duplicates or rows_matching");
+      }
+    }
+    if (!estimate && /\d[\d,]{2,}/.test(effect)) {
+      invalid(
+        "unverified_effect",
+        "option.effect contains a computed count. The model must not do this arithmetic; " +
+          "add option.estimate and the host will fill the numbers from the current version.",
+        { effect: effect.slice(0, 120) },
+      );
+    }
     let decision: DecisionPayload | undefined;
     if (option.decision !== undefined) {
       const raw = option.decision;
@@ -210,6 +260,7 @@ export function validateRequest(raw: unknown, ctx: ValidationContext): AskUserRe
       recommended: option.recommended === true,
       writes: option.writes === true,
       ...(decision ? { decision } : {}),
+      ...(estimate ? { estimate } : {}),
     });
   }
 

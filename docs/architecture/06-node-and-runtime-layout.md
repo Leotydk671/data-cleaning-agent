@@ -26,6 +26,22 @@ Pi 宿主和最薄 CLI 已经接入，因此本机使用项目内 Node：
 
 Node 放在项目内的代价仍然存在：多一个运行时版本、一套 npm 缓存和更长的首次安装步骤。换成用户级或系统级 Node 只会把“这个项目依赖哪个版本”变得更不可控，所以当前不采用。
 
+### 2.1 依赖补丁：为什么仓库里有 `agent/patches/`
+
+Pi 1.4.0 的自动重试名单缺少 HTTP `529`。529 是供应商过载的瞬态错误，如果不重试，整轮实验会直接失败。为了不把 `node_modules` 提交进仓库，也不在每台机器上手工改文件，我们使用 `patch-package`：
+
+| 项 | 说明 |
+| :--- | :--- |
+| 补丁文件 | `agent/patches/@earendil-works+pi-ai+1.4.0.patch` |
+| 改动范围 | 只把 `529` 加进 `RETRYABLE_PROVIDER_ERROR_PATTERN` 的状态码列表 |
+| 应用时机 | `agent/package.json` 的 `postinstall` 执行 `patch-package`；`npm install` / `npm ci` 后自动应用 |
+| 为什么不用手改 | 手改 `node_modules` 不会进入仓库，换机器或重装就丢失，而且没人知道改过什么 |
+| 升级 Pi 时 | 先升级并重新生成补丁；如果 `postinstall` 报错，必须停下来复核，不能静默跳过 |
+| 如何验证 | 跑 `agent/test/cli.test.ts` 里的 529 重试用例；它会用一个只返回 529 的假模型确认补丁生效 |
+
+补丁只影响“哪些错误值得重试”，不改变审批、工具边界、模型投影删除或报告口径。
+
+
 ## 3. A/B/C/D 四种放法
 
 | 维度 | A 项目内 `.tools/node/` | B 用户级 `%LOCALAPPDATA%` | C 系统级 Program Files | D 不装，只用 Python CLI |

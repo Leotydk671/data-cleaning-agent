@@ -1,0 +1,127 @@
+{
+  "case": "five-order-email-cleanup",
+  "model": "scripted",
+  "input_sha256": "adc18e3eb09265e8a974940f2c57ae6c4bc6d5d6ee4751bcd5d0d25d862c09ce",
+  "base_version": "v_017f1d0df9e742651ac64fd1",
+  "version": "v_d3cb7e3564ed5803fba30d3e",
+  "decisions": [
+    {
+      "proposal": "prop_a04afe45a5fce8cf51b6c41d",
+      "decision": "rejected",
+      "head": "v_017f1d0df9e742651ac64fd1"
+    },
+    {
+      "proposal": "prop_3c2fda715ad1e7f78179ba9b",
+      "decision": "approved",
+      "head": "v_d3cb7e3564ed5803fba30d3e"
+    }
+  ],
+  "rows": 5,
+  "columns": [
+    "order_id",
+    "customer_name",
+    "email",
+    "order_date",
+    "country",
+    "status"
+  ],
+  "changes": [
+    {
+      "kind": "cell_changed",
+      "rid": 1,
+      "column": "email",
+      "before": "Alice@Example.COM ",
+      "after": "alice@example.com",
+      "order": "A001"
+    },
+    {
+      "kind": "cell_changed",
+      "rid": 3,
+      "column": "email",
+      "before": "carla@example.com ",
+      "after": "carla@example.com",
+      "order": "A003"
+    }
+  ],
+  "patch": {
+    "ok": true,
+    "version": "v_d3cb7e3564ed5803fba30d3e",
+    "sha256": "8ffd95d9387e05bae3dad78a61cb62331b47d1ca766caa38e09e8201dfca3f42",
+    "cell_count": 2,
+    "schema_version": 1,
+    "canon_version": "dq.cell.v1",
+    "base_version": "v_017f1d0df9e742651ac64fd1",
+    "plan_hash": "ffbe8e8046d50a7b27955e73fd5cc23f9a584da32ebced5356cf60572aea95d2",
+    "result_data_sha256": "20cfb0dc5f08fcf4eda3ffb5078f19b22b8d61af44746ccd62e178c26d5d1da7",
+    "steps": [
+      {
+        "cell_count": 2,
+        "columns_added": [],
+        "columns_removed": [],
+        "op": "normalize_text",
+        "replay_mode": "recompute",
+        "rows_added": 0,
+        "rows_removed": 0,
+        "skipped_columns": [],
+        "step_hash": "62a58f137b3ce34998efc125060c6c99cff3a9eb6ba539aeaea2d932d122dfff",
+        "step_id": "normalize_email",
+        "step_idx": 0
+      }
+    ]
+  },
+  "verification": {
+    "version": "v_d3cb7e3564ed5803fba30d3e",
+    "ok": true,
+    "results": [
+      {
+        "kind": "row_delta_eq",
+        "ok": true,
+        "value": 0,
+        "actual_delta": 0,
+        "baseline_version": "v_017f1d0df9e742651ac64fd1",
+        "assertion_id": "va_4a042d22dc1b401c"
+      },
+      {
+        "kind": "columns_exist",
+        "ok": true,
+        "columns": [
+          "order_id",
+          "customer_name",
+          "email",
+          "order_date",
+          "country",
+          "status"
+        ],
+        "assertion_id": "va_4ee80e8695e28dca"
+      },
+      {
+        "kind": "protected_unchanged",
+        "ok": true,
+        "columns": [
+          "order_id",
+          "order_date",
+          "country",
+          "status",
+          "customer_name"
+        ],
+        "changed": [],
+        "baseline_version": "v_017f1d0df9e742651ac64fd1",
+        "assertion_id": "va_2f25d108fdb78436"
+      }
+    ],
+    "verification_scope": {
+      "kind": "assertions_only",
+      "assertion_count": 3,
+      "does_not_establish": "passing these assertions is not a clean-data certificate; unasserted cells and issues outside the supported assertions are outside this result",
+      "not_assertable": [
+        "that a value is correct",
+        "that a distribution is the true one",
+        "that a flagged row is really an error",
+        "that an imputed value is plausible"
+      ]
+    },
+    "content_verified": true,
+    "oracle_visible": false
+  },
+  "matches_expected_rows": true
+}

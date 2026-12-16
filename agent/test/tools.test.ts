@@ -116,6 +116,43 @@ test("the model tool set has no commit tool and rejects approval fields", async 
   );
 });
 
+test("ask_user schema exposes the engine estimate channel", () => {
+  const tools = buildDqTools(bridgeBackend({ callTool: async () => ({}) }));
+  const parameters = tool(tools, "ask_user").parameters;
+  const base = {
+    kind: "conflict",
+    question: "重复行如何处理？",
+    reason: "需要人决定",
+    checked: [],
+    default: "keep_as_is",
+    blocking: false,
+  };
+  const withEstimate = {
+    ...base,
+    options: [
+      {
+        label: "删重复",
+        effect: "按全部列判重并保留第一条",
+        recommended: true,
+        estimate: { op: "drop_duplicates", keys: ["id"], keep: "first" },
+      },
+      { label: "不删", effect: "保留全部行" },
+    ],
+  };
+  assert.equal(Value.Check(parameters, withEstimate), true);
+  assert.equal(
+    Value.Check(parameters, {
+      ...withEstimate,
+      options: [
+        { ...withEstimate.options[0], estimate: { op: "drop_duplicates", keys: ["id"], rows: 12 } },
+        withEstimate.options[1],
+      ],
+    }),
+    false,
+    "an estimate must not carry model-supplied counts",
+  );
+});
+
 test("verify schema enumerates supported assertions and rejects empty calls", () => {
   const tools = buildDqTools(bridgeBackend({ callTool: async () => ({}) }));
   const parameters = tool(tools, "verify").parameters;

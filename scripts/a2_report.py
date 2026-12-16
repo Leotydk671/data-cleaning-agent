@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -34,6 +35,12 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="manually counted questions asked in prose (not via ask_user); omit if not annotated",
     )
+    parser.add_argument(
+        "--active-limit-ms",
+        type=int,
+        default=ACTIVE_LIMIT_MS,
+        help="active-time gate limit in milliseconds (default: 15 minutes)",
+    )
     return parser.parse_args()
 
 
@@ -54,6 +61,64 @@ def newest_audit(workspace: Path) -> Path:
     return files[-1]
 
 
+def summarize_usage(events: list[dict[str, Any]]) -> dict[str, Any]:
+    records = [event for event in events if event.get("type") == "model.usage"]
+    available = [record for record in records if record.get("available") is True]
+
+    def total(key: str) -> int:
+        result = 0
+        for record in available:
+            value = record.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                result += value
+        return result
+
+    if available:
+        status = "available"
+    elif records:
+        status = "unavailable"
+    else:
+        status = "not_recorded"
+
+    # reasoning_tokens is a subset of output_tokens; do not add it again.
+    non_cache: int | None = None
+    if available and len(available) == len(records):
+        candidate = 0
+        complete = True
+        for record in available:
+            input_tokens = record.get("input")
+            output_tokens = record.get("output")
+            cache_write = record.get("cache_write")
+            if not isinstance(input_tokens, int) or isinstance(input_tokens, bool):
+                complete = False
+                break
+            if not isinstance(output_tokens, int) or isinstance(output_tokens, bool):
+                complete = False
+                break
+            if cache_write is not None and (
+                not isinstance(cache_write, int) or isinstance(cache_write, bool)
+            ):
+                complete = False
+                break
+            candidate += input_tokens + output_tokens + (cache_write or 0)
+        if complete:
+            non_cache = candidate
+
+    return {
+        "status": status,
+        "responses": len(records),
+        "available_responses": len(available),
+        "missing_responses": len(records) - len(available),
+        "input_tokens": total("input"),
+        "output_tokens": total("output"),
+        "cache_read_tokens": total("cache_read"),
+        "cache_write_tokens": total("cache_write"),
+        "reasoning_tokens": total("reasoning"),
+        "total_tokens": total("total_tokens"),
+        "non_cache_tokens": non_cache,
+    }
+
+
 def timestamp(event: dict[str, Any]) -> datetime | None:
     value = event.get("timestamp")
     if not isinstance(value, str):
@@ -70,6 +135,222 @@ def ms_between(left: dict[str, Any], right: dict[str, Any]) -> float | None:
     if start is None or end is None:
         return None
     return round((end - start).total_seconds() * 1000, 1)
+
+
+ACTIVE_LIMIT_MS = 15 * 60 * 1000
+NON_CACHE_TOKEN_LIMIT = 500_000
+MODEL_RESPONSE_LIMIT = 50
+
+
+def gate(value: float | int | None, limit: float | int) -> dict[str, Any]:
+    if value is None:
+        status = "unknown"
+    elif value <= limit:
+        status = "pass"
+    else:
+        status = "fail"
+    return {"value": value, "limit": limit, "status": status}
+
+
+def format_duration(value_ms: float) -> str:
+    total_seconds = int(round(value_ms / 1000))
+    minutes, seconds = divmod(total_seconds, 60)
+    if minutes:
+        return f"{minutes}分{seconds}秒"
+    return f"{seconds}秒"
+
+
+_ESCAPED_UNICODE = re.compile(r"\\u([0-9a-fA-F]{4})")
+
+
+def display_text(value: Any, limit: int | None = None) -> str:
+    r"""Decode literal \uXXXX for display only; the JSON report keeps raw values."""
+    text = str(value or "")
+    text = _ESCAPED_UNICODE.sub(lambda match: chr(int(match.group(1), 16)), text)
+    text = text.replace("\n", " ")
+    if limit is not None and len(text) > limit:
+        text = text[: limit - 1] + "…"
+    return text
+
+
+def summarize_decisions(events: list[dict[str, Any]]) -> dict[str, Any]:
+    approvals: list[dict[str, Any]] = []
+    for event in events:
+        if event.get("type") != "approval.decision":
+            continue
+        approvals.append({
+            "kind": "approval",
+            "id": event.get("proposalId"),
+            "outcome": event.get("decision"),
+            "reason": event.get("reason"),
+            "risk": event.get("risk"),
+            "timestamp": event.get("timestamp"),
+        })
+
+    asked = [event for event in events if event.get("type") == "question.asked"]
+    terminals = [
+        event for event in events
+        if event.get("type") in {"question.answered", "question.defaulted", "question.free_text"}
+    ]
+    if not asked:
+        # Older traces used user.question / user.answer instead of question.*.
+        asked = [event for event in events if event.get("type") == "user.question"]
+        terminals = [event for event in events if event.get("type") == "user.answer"]
+    used: set[int] = set()
+    questions: list[dict[str, Any]] = []
+    for question in asked:
+        question_id = question.get("question_id")
+        match_index = None
+        for index, terminal in enumerate(terminals):
+            if index in used:
+                continue
+            terminal_id = terminal.get("question_id")
+            if question_id is not None and terminal_id is not None and terminal_id != question_id:
+                continue
+            match_index = index
+            break
+        if match_index is None:
+            questions.append({
+                "kind": "question",
+                "id": question_id,
+                "question_kind": question.get("kind"),
+                "blocking": question.get("blocking"),
+                "outcome": "unanswered",
+                "label": None,
+                "text": None,
+                "default": None,
+                "reason": question.get("reason"),
+                "timestamp": question.get("timestamp"),
+            })
+            continue
+        used.add(match_index)
+        terminal = terminals[match_index]
+        event_type = terminal.get("type")
+        if event_type in {"question.answered", "user.answer"}:
+            outcome = "choice"
+        elif event_type == "question.defaulted":
+            outcome = "default"
+        else:
+            outcome = "free_text"
+        questions.append({
+            "kind": "question",
+            "id": question_id,
+            "question_kind": question.get("kind"),
+            "blocking": question.get("blocking"),
+            "outcome": outcome,
+            "label": terminal.get("choice_label") or terminal.get("answer"),
+            "text": terminal.get("text"),
+            "default": terminal.get("default"),
+            "reason": question.get("reason"),
+            "timestamp": terminal.get("timestamp"),
+        })
+
+    terminal_questions = [item for item in questions if item["outcome"] != "unanswered"]
+    items = approvals + terminal_questions
+    items.sort(key=lambda item: str(item.get("timestamp") or ""))
+    return {
+        "total": len(items),
+        "approvals": {
+            "approved": sum(1 for item in approvals if item["outcome"] == "approved"),
+            "rejected": sum(1 for item in approvals if item["outcome"] == "rejected"),
+        },
+        "questions": {
+            "asked": len(questions),
+            "choice": sum(1 for item in questions if item["outcome"] == "choice"),
+            "default": sum(1 for item in questions if item["outcome"] == "default"),
+            "free_text": sum(1 for item in questions if item["outcome"] == "free_text"),
+            "unanswered": sum(1 for item in questions if item["outcome"] == "unanswered"),
+        },
+        "items": items,
+    }
+
+
+def _total_ms(values: list[float | None]) -> float | None:
+    if not values:
+        return 0.0
+    if any(value is None for value in values):
+        return None
+    return round(sum(value for value in values if value is not None), 1)
+
+
+def summarize_timing(
+    events: list[dict[str, Any]],
+    first_user: dict[str, Any] | None,
+    last_event: dict[str, Any] | None,
+) -> dict[str, Any]:
+    wall = ms_between(first_user, last_event) if first_user and last_event else None
+
+    approval_waits: list[float | None] = []
+    for index, shown in enumerate(events):
+        if shown.get("type") != "approval_view_shown":
+            continue
+        proposal_id = shown.get("proposalId")
+        decision_index = None
+        for offset in range(index + 1, len(events)):
+            candidate = events[offset]
+            if (
+                candidate.get("type") == "approval.decision"
+                and candidate.get("proposalId") == proposal_id
+            ):
+                decision_index = offset
+                break
+        if decision_index is None:
+            continue
+        end = events[decision_index]
+        if end.get("decision") == "approved":
+            for offset in range(decision_index + 1, len(events)):
+                candidate = events[offset]
+                if (
+                    candidate.get("type") == "approval.commit"
+                    and candidate.get("proposalId") == proposal_id
+                ):
+                    end = candidate
+                    break
+        approval_waits.append(ms_between(shown, end))
+
+    question_waits: list[float | None] = []
+    for index, question in enumerate(events):
+        if question.get("type") != "question.asked":
+            continue
+        question_id = question.get("question_id")
+        for offset in range(index + 1, len(events)):
+            candidate = events[offset]
+            if candidate.get("type") not in {
+                "question.answered", "question.defaulted", "question.free_text"
+            }:
+                continue
+            terminal_id = candidate.get("question_id")
+            if question_id is not None and terminal_id is not None and terminal_id != question_id:
+                continue
+            question_waits.append(ms_between(question, candidate))
+            break
+
+    approval_total = _total_ms(approval_waits)
+    question_total = _total_ms(question_waits)
+    active = (
+        round(wall - approval_total, 1)
+        if wall is not None and approval_total is not None
+        else None
+    )
+    active_excluding_all_human = (
+        round(wall - approval_total - question_total, 1)
+        if wall is not None and approval_total is not None and question_total is not None
+        else None
+    )
+    return {
+        "turn_wall_ms": wall,
+        "approval_wait_ms": approval_waits,
+        "approval_wait_total_ms": approval_total,
+        "question_wait_ms": question_waits,
+        "question_wait_total_ms": question_total,
+        "human_wait_total_ms": (
+            round(approval_total + question_total, 1)
+            if approval_total is not None and question_total is not None
+            else None
+        ),
+        "active_ms": active,
+        "active_excluding_all_human_ms": active_excluding_all_human,
+    }
 
 
 def pair_tools(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -195,7 +476,125 @@ def count_verify_calls(pairs: list[dict[str, Any]]) -> tuple[int, int, int]:
     return calls, without_assertions, unparsed
 
 
-def build_report(workspace: Path, audit: Path, prose_questions: int | None = None) -> dict[str, Any]:
+INFRA_ERROR_PATTERN = re.compile(
+    r"\b(401|402|403)\b|insufficient_quota|quota|billing|credit balance|"
+    r"unauthorized|forbidden|invalid api key|authentication",
+    re.IGNORECASE,
+)
+# 一次重试窗口内出现这些事件，说明失败前已经对外部世界产生了动作或拿到了人的回答。
+# 保守起见把只读工具也算进来：宁可把一次可恢复运行判脏，也不把“模型忘了自己做过什么”的运行当干净样本。
+SIDE_EFFECT_EVENT_TYPES = {
+    "tool.start",
+    "approval.decision",
+    "approval.commit",
+    "question.answered",
+    "question.defaulted",
+    "question.free_text",
+}
+
+
+def classify_stability(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """按 Pi 的真实重试行为给一次运行分类，不修改原始事件。"""
+    retries: list[dict[str, Any]] = []
+    current_side_effects: list[str] = []
+    errors: list[str] = []
+    infra_errors: list[str] = []
+    aborted = False
+    assistant_failed = False
+    retry_errors: list[str] = []
+
+    for event in events:
+        event_type = str(event.get("type", ""))
+        if event_type in {"user.message", "pi.turn_start"}:
+            current_side_effects = []
+            continue
+        if event_type in SIDE_EFFECT_EVENT_TYPES:
+            current_side_effects.append(event_type)
+            continue
+        if event_type == "pi.assistant_end":
+            stop_reason = event.get("stopReason")
+            if stop_reason == "aborted":
+                aborted = True
+                assistant_failed = True
+            elif stop_reason == "error":
+                assistant_failed = True
+            else:
+                assistant_failed = False
+            continue
+        if event_type == "agent.error":
+            message = str(event.get("message", ""))
+            if message and message not in errors:
+                errors.append(message)
+            continue
+        if event_type == "pi.auto_retry_start":
+            message = str(event.get("errorMessage", "") or "")
+            if message:
+                retry_errors.append(message)
+            retries.append({
+                "attempt": event.get("attempt"),
+                "max_attempts": event.get("maxAttempts"),
+                "delay_ms": event.get("delayMs"),
+                "error": message,
+                "side_effects": list(current_side_effects),
+                "resolved": None,
+            })
+            continue
+        if event_type == "pi.auto_retry_end":
+            if event.get("success") is True:
+                for retry in retries:
+                    if retry["resolved"] is None:
+                        retry["resolved"] = True
+            elif event.get("success") is False:
+                final_error = str(event.get("finalError", "") or "")
+                for retry in retries:
+                    if retry["resolved"] is None:
+                        retry["resolved"] = False
+                        if final_error:
+                            retry["final_error"] = final_error
+            # 旧日志的 payload 是 {}：success 缺失，保持 resolved=None，按“无法判定”处理。
+
+    for message in errors + retry_errors + [
+        str(retry.get("final_error", "")) for retry in retries
+    ]:
+        if message and INFRA_ERROR_PATTERN.search(message):
+            if message not in infra_errors:
+                infra_errors.append(message)
+
+    if infra_errors:
+        classification = "infra_failed"
+        reason = "基础设施错误（鉴权、余额或供应商拒绝），不是模型能力失败"
+    elif errors or assistant_failed:
+        classification = "dirty"
+        reason = "最终仍有失败回合"
+    elif aborted:
+        classification = "dirty"
+        reason = "本轮被中止（aborted），不能作为能力样本"
+    elif not retries:
+        classification = "clean"
+        reason = "无重试、无失败回合"
+    elif any(retry["resolved"] is not True for retry in retries):
+        classification = "dirty"
+        reason = "重试最终未成功，或旧日志缺少重试结果"
+    else:
+        dirty_retries = [retry for retry in retries if retry["side_effects"]]
+        if dirty_retries:
+            classification = "dirty"
+            kinds = sorted({kind for retry in dirty_retries for kind in retry["side_effects"]})
+            reason = "失败发生前本轮已有副作用：" + "、".join(kinds)
+        else:
+            classification = "recovered"
+            reason = "可重试错误后成功；失败回合已从模型投影删除"
+
+    return {
+        "classification": classification,
+        "classification_reason": reason,
+        "retry_history": retries,
+        "infra_errors": infra_errors[:5],
+        "aborted": aborted,
+    }
+
+
+def build_report(workspace: Path, audit: Path, prose_questions: int | None = None, active_limit_ms: int = ACTIVE_LIMIT_MS) -> dict[str, Any]:
     events = read_events(audit)
     session_start = next((event for event in events if event.get("type") == "session.start"), {})
     pairs = pair_tools(events)
@@ -226,7 +625,7 @@ def build_report(workspace: Path, audit: Path, prose_questions: int | None = Non
 
     verify_calls, verify_without_assertions, verify_unparsed = count_verify_calls(pairs)
 
-    decisions = [event for event in events if event.get("type") == "approval.decision"]
+    approval_decisions = [event for event in events if event.get("type") == "approval.decision"]
     commits = [event for event in events if event.get("type") == "approval.commit"]
     model_retries = [event for event in events if event.get("type") == "pi.auto_retry_start"]
     model_errors = [event for event in events if event.get("type") == "agent.error"]
@@ -245,14 +644,9 @@ def build_report(workspace: Path, audit: Path, prose_questions: int | None = Non
     user_messages = [event for event in events if event.get("type") == "user.message"]
     first_user = user_messages[0] if user_messages else None
     last_event = events[-1] if events else None
-    approval_waits: list[float | None] = []
-    shown = None
-    for event in events:
-        if event.get("type") == "approval_view_shown":
-            shown = event
-        elif event.get("type") == "approval.commit" and shown is not None:
-            approval_waits.append(ms_between(shown, event))
-            shown = None
+    timing = summarize_timing(events, first_user, last_event)
+    usage = summarize_usage(events)
+    stability = classify_stability(events)
 
     run_id = audit.stem
     proposals = [summarize_proposal(proposal) for proposal in proposal_records(workspace, run_id)]
@@ -284,21 +678,33 @@ def build_report(workspace: Path, audit: Path, prose_questions: int | None = Non
             "durations_ms": tool_durations,
             "total_duration_ms": round(sum(value for value in tool_durations if value is not None), 1),
         },
+        "usage": usage,
+        "decisions": summarize_decisions(events),
         "approvals": {
-            "decisions": len(decisions),
+            "decisions": len(approval_decisions),
             "commits": len(commits),
             "decisions_detail": [
                 {"proposal_id": event.get("proposalId"), "decision": event.get("decision")}
-                for event in decisions
+                for event in approval_decisions
             ],
         },
         "model_stability": {
+            "classification": stability["classification"],
+            "classification_reason": stability["classification_reason"],
             "retries": len(model_retries),
             "failed_turns": len(model_errors),
+            "recovered_retries": (
+                len(model_retries)
+                if stability["classification"] == "recovered"
+                else 0
+            ),
+            "retry_history": stability["retry_history"],
+            "infra_errors": stability["infra_errors"],
+            "aborted": stability["aborted"],
             "error_messages": [
                 str(event.get("message", ""))[:300] for event in model_errors
             ],
-            "protocol_clean": not model_retries and not model_errors,
+            "protocol_clean": stability["classification"] == "clean",
         },
         "questions": {
             "asked": len(questions),
@@ -306,9 +712,11 @@ def build_report(workspace: Path, audit: Path, prose_questions: int | None = Non
             "prose_questions": prose_questions,
             "prose_questions_source": "manual" if prose_questions is not None else "unannotated",
         },
-        "timing": {
-            "turn_wall_ms": ms_between(first_user, last_event) if first_user and last_event else None,
-            "approval_wait_ms": approval_waits,
+        "timing": timing,
+        "gates": {
+            "active": gate(timing["active_ms"], active_limit_ms),
+            "non_cache_tokens": gate(usage["non_cache_tokens"], NON_CACHE_TOKEN_LIMIT),
+            "model_responses": gate(usage["responses"], MODEL_RESPONSE_LIMIT),
         },
         "proposals": proposals,
     }
@@ -338,6 +746,26 @@ def render(report: dict[str, Any]) -> str:
     lines.append(f"工具: {tools['calls']} 次，错误 {tools['errors']} 次，工具耗时合计 {tools['total_duration_ms']} ms")
     if tools["by_tool"]:
         lines.append("  次数: " + "，".join(f"{name} {count}" for name, count in tools["by_tool"].items()))
+    usage = report["usage"]
+    if usage["status"] == "available":
+        lines.append(
+            "Token: "
+            f"输入 {usage['input_tokens']}，输出 {usage['output_tokens']}，"
+            f"缓存读 {usage['cache_read_tokens']}，缓存写 {usage['cache_write_tokens']}，"
+            f"总计 {usage['total_tokens']}"
+        )
+        if usage["reasoning_tokens"]:
+            lines.append(f"  其中 reasoning {usage['reasoning_tokens']}（已含在输出中）")
+        if usage["missing_responses"]:
+            lines.append(f"  另有 {usage['missing_responses']} 次模型响应未报告 usage")
+    elif usage["status"] == "unavailable":
+        lines.append("Token: 模型响应未报告 usage（不估算）")
+    else:
+        lines.append("Token: 旧日志未记录 usage")
+    if usage["non_cache_tokens"] is not None:
+        lines.append(f"  非缓存 token（输入+输出+缓存写）: {usage['non_cache_tokens']}")
+    elif usage["status"] == "available":
+        lines.append("  非缓存 token: 无法完整计算（有响应未报告 usage，或缺少 input/output）")
     if tools.get("verify_calls"):
         note = ""
         if tools.get("verify_unparsed_args"):
@@ -346,32 +774,130 @@ def render(report: dict[str, Any]) -> str:
             f"  内容校验: verify 调用 {tools['verify_calls']} 次，"
             f"其中 {tools['verify_without_assertions']} 次没有断言（未做内容验证）{note}"
         )
+    decisions = report["decisions"]
     approvals = report["approvals"]
-    lines.append(f"审批: {approvals['decisions']} 次决定，{approvals['commits']} 次提交")
-    for item in approvals["decisions_detail"]:
-        lines.append(f"  - {item['proposal_id']}: {item['decision']}")
+    questions_summary = report["questions"]
+    lines.append(
+        f"决定: {decisions['total']} 次"
+        f"（提案批准 {decisions['approvals']['approved']}，提案明确拒绝 {decisions['approvals']['rejected']}；"
+        f"提问选择 {decisions['questions']['choice']}，默认回退 {decisions['questions']['default']}，"
+        f"自由文本 {decisions['questions']['free_text']}"
+        + (
+            f"，未回答 {decisions['questions']['unanswered']}"
+            if decisions["questions"]["unanswered"]
+            else ""
+        )
+        + f"；提案提交 {approvals['commits']} 次）"
+    )
+    for item in decisions["items"]:
+        if item["kind"] == "approval":
+            label = "批准" if item["outcome"] == "approved" else "拒绝"
+            reason = f"，原因 {item['reason']}" if item.get("reason") else ""
+            lines.append(f"  - 提案 {item['id']}: {label}{reason}")
+            continue
+        prefix = f"  - 提问 {item['id']}"
+        if item.get("question_kind"):
+            prefix += f"（{item['question_kind']}）"
+        reason = display_text(item.get("reason"), 40)
+        reason_text = f"；问题：{reason}" if reason else ""
+        if item["outcome"] == "choice":
+            label = display_text(item.get("label"), 80)
+            lines.append(prefix + f": 选择「{label}」" + reason_text)
+        elif item["outcome"] == "default":
+            default = display_text(item.get("default"), 80)
+            lines.append(prefix + f": 默认回退「{default}」" + reason_text)
+        else:
+            answer = display_text(item.get("text"), 80)
+            lines.append(prefix + f": 自由文本「{answer}」" + reason_text)
     stability = report["model_stability"]
-    if stability["protocol_clean"]:
-        lines.append("模型稳定性: 重试 0 次，失败回合 0 次（协议上干净）")
+    classification = stability["classification"]
+    if classification == "clean":
+        lines.append("模型稳定性: clean；重试 0 次，失败回合 0 次（协议上干净）")
+    elif classification == "recovered":
+        lines.append(
+            f"模型稳定性: recovered；重试 {stability['retries']} 次后成功，"
+            "失败回合已从模型投影删除（原始审计保留）"
+        )
+        lines.append("  注：重试尝试的 token 与时间仍计入本轮，不能当作零成本。")
+    elif classification == "infra_failed":
+        lines.append(
+            "模型稳定性: infra_failed（基础设施错误，不是模型能力失败）；"
+            "修好配置后换新 Root 重跑，不要拿这次结果比较能力"
+        )
     else:
         lines.append(
-            f"模型稳定性: 重试 {stability['retries']} 次，失败回合 {stability['failed_turns']} 次"
+            f"模型稳定性: dirty；重试 {stability['retries']} 次，失败回合 {stability['failed_turns']} 次"
             "（不可比；需要重跑这个槽位）"
         )
+        lines.append(f"  原因: {stability['classification_reason']}")
+    if classification in {"recovered", "dirty"}:
+        for retry in stability["retry_history"]:
+            attempt = retry.get("attempt")
+            error = retry.get("error") or retry.get("final_error") or "未记录错误文本"
+            side_effects = retry.get("side_effects") or []
+            suffix = f"；副作用 {len(side_effects)} 个" if side_effects else ""
+            lines.append(f"  - 第 {attempt} 次重试: {display_text(error, 160)}{suffix}")
+    if classification != "clean":
         for message in stability["error_messages"]:
-            lines.append(f"  - 失败回合: {message}")
-    questions = report["questions"]
-    prose = questions.get("prose_questions")
+            lines.append(f"  - 失败回合: {display_text(message, 160)}")
+    if classification == "infra_failed":
+        for message in stability["infra_errors"]:
+            lines.append(f"  - 基础设施错误: {display_text(message, 160)}")
+    prose = questions_summary.get("prose_questions")
     prose_text = "未标注" if prose is None else str(prose)
     lines.append(
-        f"提问: 结构化发起 {questions['asked']}，散文 {prose_text}（人工计数）；回答 {questions['answered']}"
+        f"正文散问: {prose_text}（人工计数）；结构化提问共 {questions_summary['asked']} 次，"
+        f"其中已回答 {questions_summary['answered']} 次"
     )
     timing = report["timing"]
     if timing["turn_wall_ms"] is not None:
-        lines.append(f"本轮总耗时: {timing['turn_wall_ms']} ms")
+        lines.append(f"本轮墙钟: {format_duration(timing['turn_wall_ms'])}（{timing['turn_wall_ms']} ms）")
     waits = [value for value in timing["approval_wait_ms"] if value is not None]
     if waits:
-        lines.append("审批等待: " + "，".join(f"{value} ms" for value in waits))
+        total = timing["approval_wait_total_ms"]
+        total_text = f"；合计 {format_duration(total)}" if total is not None else "；合计无法完整计算"
+        lines.append(
+            "审批等待: "
+            + "，".join(f"{format_duration(value)}（{value} ms）" for value in waits)
+            + total_text
+        )
+    question_waits = [value for value in timing["question_wait_ms"] if value is not None]
+    if question_waits:
+        total = timing["question_wait_total_ms"]
+        total_text = f"；合计 {format_duration(total)}" if total is not None else "；合计无法完整计算"
+        lines.append(
+            "提问等待: "
+            + "，".join(f"{format_duration(value)}（{value} ms）" for value in question_waits)
+            + total_text
+        )
+    if timing["active_ms"] is not None:
+        lines.append(
+            f"active（墙钟 − 审批等待）: {format_duration(timing['active_ms'])}"
+            f"（{timing['active_ms']} ms）"
+        )
+    if timing["active_excluding_all_human_ms"] is not None:
+        lines.append(
+            f"active（再扣除提问等待，参考）: "
+            f"{format_duration(timing['active_excluding_all_human_ms'])}"
+            f"（{timing['active_excluding_all_human_ms']} ms）"
+        )
+    gates = report["gates"]
+    for label, item in (
+        ("active", gates["active"]),
+        ("非缓存 token", gates["non_cache_tokens"]),
+        ("模型响应", gates["model_responses"]),
+    ):
+        if item["status"] == "unknown":
+            lines.append(f"预算闸 {label}: 无法判定（数据缺失）")
+            continue
+        verdict = "通过" if item["status"] == "pass" else "超限"
+        if label == "active":
+            value_text = format_duration(item["value"])
+            limit_text = format_duration(item["limit"])
+        else:
+            value_text = f"{item['value']:,}"
+            limit_text = f"{item['limit']:,}"
+        lines.append(f"预算闸 {label}: {value_text} / {limit_text}（{verdict}）")
     for proposal in report["proposals"]:
         counts = proposal["evidence_status_counts"]
         coverage = proposal["required_evidence_coverage"]
@@ -420,7 +946,9 @@ def main() -> int:
         raise SystemExit("--prose-questions must be a non-negative integer")
     workspace = Path(args.workspace).resolve()
     audit = Path(args.audit).resolve() if args.audit else newest_audit(workspace).resolve()
-    report = build_report(workspace, audit, prose_questions=args.prose_questions)
+    if args.active_limit_ms <= 0:
+        raise SystemExit("--active-limit-ms must be a positive integer")
+    report = build_report(workspace, audit, prose_questions=args.prose_questions, active_limit_ms=args.active_limit_ms)
     text = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     if args.out:
         Path(args.out).resolve().write_text(text, encoding="utf-8")

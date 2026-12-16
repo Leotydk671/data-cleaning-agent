@@ -54,7 +54,7 @@ def validate_bridge_request(payload: Any) -> dict[str, Any]:
     if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
         fail("invalid_request_id", "request_id is invalid")
     kind = payload.get("kind")
-    if kind not in {"tool", "host_approve_commit", "host_export_preview_diff", "host_export_dataset", "host_revert", "host_status", "host_record_user_decision"}:
+    if kind not in {"tool", "host_approve_commit", "host_export_preview_diff", "host_export_dataset", "host_revert", "host_status", "host_record_user_decision", "host_estimate_effect"}:
         fail("invalid_kind", "kind must be tool or a host action", kind=str(kind)[:40])
     run_id = payload.get("run_id")
     if not isinstance(run_id, str) or not RUN_ID_PATTERN.match(run_id):
@@ -82,6 +82,11 @@ def dispatch(request: dict[str, Any], workspace: Workspace, mode: str, allow_hos
         _exact_keys(args, USER_DECISION_KEYS, "user decision payload")
         session = AgentSession(workspace, autonomy=mode, run_id=request["run_id"])
         return session.record_user_decision(args)
+    if request["kind"] == "host_estimate_effect":
+        args = request["payload"]
+        _exact_keys(args, {"spec"}, "effect estimate payload")
+        session = AgentSession(workspace, autonomy=mode, run_id=request["run_id"])
+        return session.estimate_effect(args.get("spec"))
     if request["kind"] == "host_status":
         _exact_keys(request["payload"], set(), "status payload")
         return control.status()

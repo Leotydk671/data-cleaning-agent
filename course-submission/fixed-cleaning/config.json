@@ -1,0 +1,729 @@
+{
+  "generated_on": "2026-12-15T17:42:01+0800",
+  "protocol": "Fixed-clean baseline grid + added 4-level composite intensity scan; NOT modern Agent cleaning.",
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "seed_scope": "Only pollute.RANDOM_STATE changes; splits and model random_state stay fixed at 0.",
+  "baseline_cleaner": "legacy clean.clean_table (median/mode imputation, exact dedup, equal-frequency smoothing)",
+  "datasets": {
+    "adult": {
+      "name": "Adult",
+      "whole_rows": 48842,
+      "train_rows": 32561,
+      "test_rows": 16281,
+      "label": "income",
+      "k": 2,
+      "numeric": [
+        "age",
+        "fnlwgt",
+        "education-num",
+        "capital-gain",
+        "capital-loss",
+        "hours-per-week"
+      ],
+      "categorical": [
+        "workclass",
+        "education",
+        "marital-status",
+        "occupation",
+        "relationship",
+        "race",
+        "sex",
+        "native-country"
+      ],
+      "source_files": [
+        "data/adult/adult.data",
+        "data/adult/adult.test"
+      ]
+    },
+    "landsat": {
+      "name": "卫星土地",
+      "whole_rows": 6435,
+      "train_rows": 4435,
+      "test_rows": 2000,
+      "label": "class",
+      "k": 6,
+      "numeric": [
+        "左上_绿",
+        "左上_红",
+        "左上_近红外1",
+        "左上_近红外2",
+        "上_绿",
+        "上_红",
+        "上_近红外1",
+        "上_近红外2",
+        "右上_绿",
+        "右上_红",
+        "右上_近红外1",
+        "右上_近红外2",
+        "左_绿",
+        "左_红",
+        "左_近红外1",
+        "左_近红外2",
+        "中_绿",
+        "中_红",
+        "中_近红外1",
+        "中_近红外2",
+        "右_绿",
+        "右_红",
+        "右_近红外1",
+        "右_近红外2",
+        "左下_绿",
+        "左下_红",
+        "左下_近红外1",
+        "左下_近红外2",
+        "下_绿",
+        "下_红",
+        "下_近红外1",
+        "下_近红外2",
+        "右下_绿",
+        "右下_红",
+        "右下_近红外1",
+        "右下_近红外2"
+      ],
+      "categorical": [],
+      "source_files": [
+        "data/landsat-satellite/sat.trn",
+        "data/landsat-satellite/sat.tst"
+      ]
+    },
+    "drybean": {
+      "name": "干豆",
+      "whole_rows": 13611,
+      "train_rows": 10888,
+      "test_rows": 2723,
+      "label": "Class",
+      "k": 7,
+      "numeric": [
+        "Area",
+        "Perimeter",
+        "MajorAxisLength",
+        "MinorAxisLength",
+        "AspectRation",
+        "Eccentricity",
+        "ConvexArea",
+        "EquivDiameter",
+        "Extent",
+        "Solidity",
+        "roundness",
+        "Compactness",
+        "ShapeFactor1",
+        "ShapeFactor2",
+        "ShapeFactor3",
+        "ShapeFactor4"
+      ],
+      "categorical": [],
+      "source_files": [
+        "data/DryBeanDataset/Dry_Bean_Dataset.arff"
+      ]
+    },
+    "pendigits": {
+      "name": "笔迹数字",
+      "whole_rows": 10992,
+      "train_rows": 7494,
+      "test_rows": 3498,
+      "label": "digit",
+      "k": 10,
+      "numeric": [
+        "x1",
+        "y1",
+        "x2",
+        "y2",
+        "x3",
+        "y3",
+        "x4",
+        "y4",
+        "x5",
+        "y5",
+        "x6",
+        "y6",
+        "x7",
+        "y7",
+        "x8",
+        "y8"
+      ],
+      "categorical": [],
+      "source_files": [
+        "data/pen-based-digits/pendigits.tra",
+        "data/pen-based-digits/pendigits.tes"
+      ]
+    }
+  },
+  "method_defaults": {
+    "magnify": {
+      "ratio": 0.02,
+      "factor": 40.0
+    },
+    "noise": {
+      "ratio": 1.0,
+      "scale": 1.0
+    },
+    "duplicate": {
+      "ratio": 0.3
+    },
+    "relabel": {
+      "ratio": 0.1
+    },
+    "missing": {
+      "ratio": 0.05
+    },
+    "format": {
+      "ratio": 0.05
+    }
+  },
+  "suites": [
+    {
+      "version": "只放大行",
+      "methods": [
+        "magnify"
+      ]
+    },
+    {
+      "version": "只加噪声",
+      "methods": [
+        "noise"
+      ]
+    },
+    {
+      "version": "只重复行",
+      "methods": [
+        "duplicate"
+      ]
+    },
+    {
+      "version": "只改标签",
+      "methods": [
+        "relabel"
+      ]
+    },
+    {
+      "version": "只缺失值",
+      "methods": [
+        "missing"
+      ]
+    },
+    {
+      "version": "只格式不一致",
+      "methods": [
+        "format"
+      ]
+    },
+    {
+      "version": "放大行+噪声",
+      "methods": [
+        "magnify",
+        "noise"
+      ]
+    },
+    {
+      "version": "重复行+改标签",
+      "methods": [
+        "duplicate",
+        "relabel"
+      ]
+    },
+    {
+      "version": "缺失值+格式不一致",
+      "methods": [
+        "missing",
+        "format"
+      ]
+    },
+    {
+      "version": "噪声+改标签",
+      "methods": [
+        "noise",
+        "relabel"
+      ]
+    },
+    {
+      "version": "四种改数值",
+      "methods": [
+        "magnify",
+        "noise",
+        "missing",
+        "format"
+      ]
+    },
+    {
+      "version": "四种不放大",
+      "methods": [
+        "duplicate",
+        "relabel",
+        "missing",
+        "format"
+      ]
+    },
+    {
+      "version": "六种都加",
+      "methods": [
+        "magnify",
+        "noise",
+        "duplicate",
+        "relabel",
+        "missing",
+        "format"
+      ]
+    }
+  ],
+  "intensity_levels": [
+    {
+      "code": "L1",
+      "label": "1档（轻度）",
+      "rate_multiplier": 0.25,
+      "magnify_factor": 20.0,
+      "noise_scale": 0.5,
+      "defaults": {
+        "magnify": {
+          "ratio": 0.005,
+          "factor": 20.0
+        },
+        "noise": {
+          "ratio": 0.25,
+          "scale": 0.5
+        },
+        "duplicate": {
+          "ratio": 0.075
+        },
+        "relabel": {
+          "ratio": 0.025
+        },
+        "missing": {
+          "ratio": 0.0125
+        },
+        "format": {
+          "ratio": 0.0125
+        }
+      }
+    },
+    {
+      "code": "L2",
+      "label": "2档（中轻）",
+      "rate_multiplier": 0.5,
+      "magnify_factor": 30.0,
+      "noise_scale": 0.75,
+      "defaults": {
+        "magnify": {
+          "ratio": 0.01,
+          "factor": 30.0
+        },
+        "noise": {
+          "ratio": 0.5,
+          "scale": 0.75
+        },
+        "duplicate": {
+          "ratio": 0.15
+        },
+        "relabel": {
+          "ratio": 0.05
+        },
+        "missing": {
+          "ratio": 0.025
+        },
+        "format": {
+          "ratio": 0.025
+        }
+      }
+    },
+    {
+      "code": "L3",
+      "label": "3档（中度）",
+      "rate_multiplier": 1.0,
+      "magnify_factor": 40.0,
+      "noise_scale": 1.0,
+      "defaults": {
+        "magnify": {
+          "ratio": 0.02,
+          "factor": 40.0
+        },
+        "noise": {
+          "ratio": 1.0,
+          "scale": 1.0
+        },
+        "duplicate": {
+          "ratio": 0.3
+        },
+        "relabel": {
+          "ratio": 0.1
+        },
+        "missing": {
+          "ratio": 0.05
+        },
+        "format": {
+          "ratio": 0.05
+        }
+      }
+    },
+    {
+      "code": "L4",
+      "label": "4档（重度）",
+      "rate_multiplier": 2.0,
+      "magnify_factor": 60.0,
+      "noise_scale": 1.5,
+      "defaults": {
+        "magnify": {
+          "ratio": 0.04,
+          "factor": 60.0
+        },
+        "noise": {
+          "ratio": 1.0,
+          "scale": 1.5
+        },
+        "duplicate": {
+          "ratio": 0.6
+        },
+        "relabel": {
+          "ratio": 0.2
+        },
+        "missing": {
+          "ratio": 0.1
+        },
+        "format": {
+          "ratio": 0.1
+        }
+      }
+    }
+  ],
+  "clustering_methods": {
+    "all_datasets": [
+      "KMeans",
+      "BisectingKMeans"
+    ],
+    "distance_datasets": [
+      "DBSCAN"
+    ],
+    "dbscan_eps": {
+      "drybean": 0.5,
+      "landsat": 1.5,
+      "pendigits": 1.0
+    },
+    "dbscan_min_samples": 5,
+    "slink_datasets": [
+      "landsat",
+      "drybean",
+      "pendigits"
+    ],
+    "slink_seeds": [
+      0
+    ],
+    "slink_scope_note": "SLink run on Landsat, DryBean, Pendigits for seed 0 only; omitted for Adult and seeds 1-2."
+  },
+  "classification_models": {
+    "adult": [
+      "逻辑回归",
+      "决策树"
+    ],
+    "landsat": [
+      "逻辑回归",
+      "决策树",
+      "K近邻",
+      "朴素贝叶斯"
+    ],
+    "drybean": [
+      "逻辑回归",
+      "决策树",
+      "K近邻",
+      "朴素贝叶斯"
+    ],
+    "pendigits": [
+      "逻辑回归",
+      "决策树",
+      "K近邻",
+      "朴素贝叶斯"
+    ]
+  },
+  "metrics": {
+    "clustering": {
+      "ari": "adjusted_rand_score",
+      "nmi": "normalized_mutual_info_score"
+    },
+    "classification": {
+      "macro_f1": "macro averaged F1",
+      "accuracy": "accuracy_score",
+      "positive_f1": "Adult >50K F1 only",
+      "roc_auc": "Adult >50K ROC-AUC only"
+    }
+  },
+  "environment": {
+    "python": "3.12.3",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "numpy": "1.26.4",
+    "pandas": "2.2.2",
+    "scikit-learn": "1.4.2",
+    "matplotlib": "3.8.4"
+  },
+  "sources": {
+    "数据污染与清理实验\\数据污染与清理实验\\scripts\\load_data.py": "2ee83783306cb8efa6f925149325a4d7f9f3696b217f0d099f2c458c42a25565",
+    "数据污染与清理实验\\数据污染与清理实验\\scripts\\pollute.py": "d73793551c9bff06b45905eb6dad0a6b4d73251a0a8f7ca4502d390173cbaefd",
+    "数据污染与清理实验\\数据污染与清理实验\\scripts\\clean.py": "3935a064e9bcdff4b5e028666df86df158b836f0a3012b987b68b0b7123d5ec9",
+    "数据污染与清理实验\\数据污染与清理实验\\scripts\\classify_and_plot.py": "0170f6f91ed727e62133f0884ec8ac55414e0614984b8d14551eaefb7c107b28",
+    "数据污染与清理实验\\数据污染与清理实验\\scripts\\cluster_and_plot.py": "b28cc86a5c4d95bb933fc4336b2d16e5daf9ff00855b7fa8153b983a17540d0a",
+    "data-quality-agent\\scripts\\cleaning_grid_analysis.py": "b5e75d49e5ee7a43ca61605d2470e06c911efa48aed30855ac4d9f4103764c01",
+    "数据污染与清理实验\\数据污染与清理实验\\data\\adult\\adult.data": "5b00264637dbfec36bdeaab5676b0b309ff9eb788d63554ca0a249491c86603d",
+    "数据污染与清理实验\\数据污染与清理实验\\data\\adult\\adult.test": "a2a9044bc167a35b2361efbabec64e89d69ce82d9790d2980119aac5fd7e9c05",
+    "数据污染与清理实验\\数据污染与清理实验\\data\\landsat-satellite\\sat.trn": "e896dc88a960fa2404160fc4c3cb3dc53fcf4afd80ba920bf2d261bd42d12613",
+    "数据污染与清理实验\\数据污染与清理实验\\data\\landsat-satellite\\sat.tst": "4b9167b8a92baafafed7c8809aef86d0683a5e685c19d98d119fa6974f0f2479",
+    "数据污染与清理实验\\数据污染与清理实验\\data\\DryBeanDataset\\Dry_Bean_Dataset.arff": "b2a4a76a2aedfb8ed415adfc1bfc70b5f202cb00cb72e500766e364c14834014",
+    "数据污染与清理实验\\数据污染与清理实验\\data\\pen-based-digits\\pendigits.tra": "e2b9eb9f0d0467e2b64a4816a3420edf2b8043447576f4b84337aba44a9f97d3",
+    "数据污染与清理实验\\数据污染与清理实验\\data\\pen-based-digits\\pendigits.tes": "8bd03229c5c5291fefe43e45465dd948d2645bf23328b9d993e0b777666b2015"
+  },
+  "row_counts": {
+    "clustering": 1296,
+    "classification": 1512,
+    "quality": 432
+  },
+  "checks": {
+    "worker_parts": 12,
+    "clustering_rows": 1296,
+    "classification_rows": 1512,
+    "quality_rows": 432,
+    "original_baseline_max_spread_across_seeds": {
+      "metric_uncleaned": 0.0,
+      "metric_cleaned": 0.0
+    },
+    "classification_original_baseline_max_spread_across_seeds": {
+      "metric_uncleaned": 0.0,
+      "metric_cleaned": 0.0
+    },
+    "intensity_L3_vs_suite_six_methods_max_abs_diff": {
+      "clustering": 0.0,
+      "classification": 0.0
+    },
+    "legacy_seed0_reproduction": {
+      "available": true,
+      "clustering_overlap_rows": 308,
+      "old_clustering_rows": 308,
+      "clustering_max_abs_diff": 0.0,
+      "classification_overlap_rows": 392,
+      "old_classification_rows": 392,
+      "classification_max_abs_diff": 0.0
+    }
+  },
+  "worker_metadata": [
+    {
+      "dataset_key": "adult",
+      "seed": 0,
+      "elapsed_seconds": 459.78,
+      "clustering_rows": 72,
+      "classification_rows": 72,
+      "quality_rows": 36,
+      "cluster_methods": [
+        "KMeans",
+        "BisectingKMeans"
+      ],
+      "classifier_models": [
+        "LogisticRegression",
+        "DecisionTree"
+      ]
+    },
+    {
+      "dataset_key": "adult",
+      "seed": 1,
+      "elapsed_seconds": 466.19,
+      "clustering_rows": 72,
+      "classification_rows": 72,
+      "quality_rows": 36,
+      "cluster_methods": [
+        "KMeans",
+        "BisectingKMeans"
+      ],
+      "classifier_models": [
+        "LogisticRegression",
+        "DecisionTree"
+      ]
+    },
+    {
+      "dataset_key": "adult",
+      "seed": 2,
+      "elapsed_seconds": 315.78,
+      "clustering_rows": 72,
+      "classification_rows": 72,
+      "quality_rows": 36,
+      "cluster_methods": [
+        "KMeans",
+        "BisectingKMeans"
+      ],
+      "classifier_models": [
+        "LogisticRegression",
+        "DecisionTree"
+      ]
+    },
+    {
+      "dataset_key": "drybean",
+      "seed": 0,
+      "elapsed_seconds": 581.72,
+      "clustering_rows": 144,
+      "classification_rows": 144,
+      "quality_rows": 36,
+      "cluster_methods": [
+        "KMeans",
+        "BisectingKMeans",
+        "DBSCAN",
+        "SLink"
+      ],
+      "classifier_models": [
+        "LogisticRegression",
+        "DecisionTree",
+        "KNN",
+        "GaussianNB"
+      ]
+    },
+    {
+      "dataset_key": "drybean",
+      "seed": 1,
+      "elapsed_seconds": 525.1,
+      "clustering_rows": 108,
+      "classification_rows": 144,
+      "quality_rows": 36,
+      "cluster_methods": [
+        "KMeans",
+        "BisectingKMeans",
+        "DBSCAN"
+      ],
+      "classifier_models": [
+        "LogisticRegression",
+        "DecisionTree",
+        "KNN",
+        "GaussianNB"
+      ]
+    },
+    {
+      "dataset_key": "drybean",
+      "seed": 2,
+      "elapsed_seconds": 526.02,
+      "clustering_rows": 108,
+      "classification_rows": 144,
+      "quality_rows": 36,
+      "cluster_methods": [
+        "KMeans",
+        "BisectingKMeans",
+        "DBSCAN"
+      ],
+      "classifier_models": [
+        "LogisticRegression",
+        "DecisionTree",
+        "KNN",
+        "GaussianNB"
+      ]
+    },
+    {
+      "dataset_key": "landsat",
+      "seed": 0,
+      "elapsed_seconds": 292.69,
+      "clustering_rows": 144,
+      "classification_rows": 144,
+      "quality_rows": 36,
+      "cluster_methods": [
+        "KMeans",
+        "BisectingKMeans",
+        "DBSCAN",
+        "SLink"
+      ],
+      "classifier_models": [
+        "LogisticRegression",
+        "DecisionTree",
+        "KNN",
+        "GaussianNB"
+      ]
+    },
+    {
+      "dataset_key": "landsat",
+      "seed": 1,
+      "elapsed_seconds": 248.3,
+      "clustering_rows": 108,
+      "classification_rows": 144,
+      "quality_rows": 36,
+      "cluster_methods": [
+        "KMeans",
+        "BisectingKMeans",
+        "DBSCAN"
+      ],
+      "classifier_models": [
+        "LogisticRegression",
+        "DecisionTree",
+        "KNN",
+        "GaussianNB"
+      ]
+    },
+    {
+      "dataset_key": "landsat",
+      "seed": 2,
+      "elapsed_seconds": 247.35,
+      "clustering_rows": 108,
+      "classification_rows": 144,
+      "quality_rows": 36,
+      "cluster_methods": [
+        "KMeans",
+        "BisectingKMeans",
+        "DBSCAN"
+      ],
+      "classifier_models": [
+        "LogisticRegression",
+        "DecisionTree",
+        "KNN",
+        "GaussianNB"
+      ]
+    },
+    {
+      "dataset_key": "pendigits",
+      "seed": 0,
+      "elapsed_seconds": 486.62,
+      "clustering_rows": 144,
+      "classification_rows": 144,
+      "quality_rows": 36,
+      "cluster_methods": [
+        "KMeans",
+        "BisectingKMeans",
+        "DBSCAN",
+        "SLink"
+      ],
+      "classifier_models": [
+        "LogisticRegression",
+        "DecisionTree",
+        "KNN",
+        "GaussianNB"
+      ]
+    },
+    {
+      "dataset_key": "pendigits",
+      "seed": 1,
+      "elapsed_seconds": 422.56,
+      "clustering_rows": 108,
+      "classification_rows": 144,
+      "quality_rows": 36,
+      "cluster_methods": [
+        "KMeans",
+        "BisectingKMeans",
+        "DBSCAN"
+      ],
+      "classifier_models": [
+        "LogisticRegression",
+        "DecisionTree",
+        "KNN",
+        "GaussianNB"
+      ]
+    },
+    {
+      "dataset_key": "pendigits",
+      "seed": 2,
+      "elapsed_seconds": 426.22,
+      "clustering_rows": 108,
+      "classification_rows": 144,
+      "quality_rows": 36,
+      "cluster_methods": [
+        "KMeans",
+        "BisectingKMeans",
+        "DBSCAN"
+      ],
+      "classifier_models": [
+        "LogisticRegression",
+        "DecisionTree",
+        "KNN",
+        "GaussianNB"
+      ]
+    }
+  ]
+}

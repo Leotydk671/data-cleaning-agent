@@ -44,6 +44,8 @@ _FLAG_MESSAGES = {
     "date_coverage_incomplete": "日期格式证据没有覆盖所有非空值。",
     "category_unmapped": "部分类别没有显式映射，处理方式可能不符合预期。",
     "outlier_candidate_overwrite": "该步骤覆盖了统计离群候选格；候选不等于异常，写入值是由用户选择的结构化决定授权的。",
+    "column_contract_residual": "写入后的列仍存在引擎按列合同读不出来的单元格；这些残差必须显式豁免才能导出。",
+    "change_amplification": "该步骤改写的单元格数远多于真正需要合并的异体写法；可能顺带改变了未打算改的值。",
 }
 
 
@@ -337,8 +339,74 @@ def _step_rows(proposal: Mapping[str, Any], limits: ViewLimits) -> tuple[list[di
             "evidence_ids": [_string(item, 120) for item in evidence[:20]],
             "evidence_status": evidence_status,
             "evidence_kinds": evidence_kinds,
+            "postcondition_ok": (
+                step.get("postcondition", {}).get("ok")
+                if isinstance(step.get("postcondition"), Mapping)
+                else None
+            ),
+            "amplification": _amplification_row(step.get("amplification")),
+            "duplicate_delta": _duplicate_row(step.get("duplicate_delta")),
         })
     return entries, max(0, len(source) - len(entries))
+
+
+def _amplification_row(source: Any) -> dict[str, Any] | None:
+    if not isinstance(source, Mapping):
+        return None
+    return {
+        "changed_cells": int(source.get("changed_cells", 0) or 0),
+        "minority_cells": int(source.get("minority_cells", 0) or 0),
+        "ratio": float(source.get("ratio", 0.0) or 0.0),
+        "merged_group_count": int(source.get("merged_group_count", 0) or 0),
+        "merged_groups": [
+            {
+                "key": _string(item.get("key"), 60),
+                "count": int(item.get("count", 0) or 0),
+                "from": [_string(value, 60) for value in item.get("from", [])][:5],
+                "to": _string(item.get("to"), 60),
+            }
+            for item in (source.get("merged_groups") or [])[:5]
+            if isinstance(item, Mapping)
+        ],
+    }
+
+
+def _duplicate_row(source: Any) -> dict[str, Any] | None:
+    if not isinstance(source, Mapping):
+        return None
+    return {
+        "groups_before": int(source.get("groups_before", 0) or 0),
+        "duplicate_rows_before": int(source.get("duplicate_rows_before", 0) or 0),
+        "rows_to_remove": int(source.get("rows_to_remove", 0) or 0),
+        "groups_after": int(source.get("groups_after", 0) or 0),
+        "duplicate_rows_after": int(source.get("duplicate_rows_after", 0) or 0),
+    }
+
+
+def _residual_rows(proposal: Mapping[str, Any], limit: int) -> tuple[list[dict[str, Any]], int]:
+    audit = proposal.get("audit")
+    if not isinstance(audit, Mapping):
+        return [], 0
+    columns = audit.get("columns")
+    if not isinstance(columns, Mapping):
+        return [], 0
+    rows: list[dict[str, Any]] = []
+    for column, entry in columns.items():
+        if not isinstance(entry, Mapping) or not int(entry.get("residual_count", 0) or 0):
+            continue
+        rows.append({
+            "column": _string(column, 120),
+            "type": _string(entry.get("type"), 20),
+            "residual_count": int(entry.get("residual_count", 0) or 0),
+            "residual_kinds": {
+                _string(key, 40): int(value)
+                for key, value in (entry.get("residual_kinds") or {}).items()
+            },
+            "parse_rate": float(entry.get("parse_rate", 0.0) or 0.0),
+            "samples": [_string(item, 60) for item in (entry.get("residual_samples") or [])[:3]],
+        })
+    rows.sort(key=lambda item: (-item["residual_count"], item["column"]))
+    return rows[:limit], max(0, len(rows) - limit)
 
 
 def _flag_rows(proposal: Mapping[str, Any], limit: int) -> tuple[list[dict[str, Any]], int]:
@@ -485,6 +553,30 @@ def build_approval_view(
     removed_columns, removed_omitted = _column_list(summary, "columns_removed", limits.columns)
     added_columns, added_omitted = _column_list(summary, "columns_added", limits.columns)
     by_column, by_column_omitted = _affected_columns(proposal, limits)
+    residuals, residuals_omitted = _residual_rows(proposal, limits.columns)
+    audit = proposal.get("audit") if isinstance(proposal.get("audit"), Mapping) else {}
+    postconditions = []
+    for item in proposal.get("step_summary") or []:
+        if not isinstance(item, Mapping):
+            continue
+        postcondition = item.get("postcondition")
+        if not isinstance(postcondition, Mapping):
+            continue
+        checks = postcondition.get("checks")
+        postconditions.append({
+            "step_id": _string(item.get("step_id"), 120),
+            "op": _string(item.get("op"), 80),
+            "ok": bool(postcondition.get("ok")),
+            "failed": [
+                {
+                    "code": _string(check.get("code"), 60),
+                    "column": _string(check.get("column"), 120) or None,
+                    **{key: value for key, value in check.items() if key not in {"code", "ok", "column"}},
+                }
+                for check in (checks if isinstance(checks, list) else [])
+                if isinstance(check, Mapping) and not check.get("ok")
+            ],
+        })
     assumptions, assumptions_omitted, unexpressible = _plan_notes(proposal, limits)
     commitments_all = semantic_commitments(proposal)
     commitments = [_string(item, TEXT_LIMIT) for item in commitments_all[: limits.assumptions]]
@@ -524,6 +616,10 @@ def build_approval_view(
         },
         "steps": steps,
         "steps_omitted": steps_omitted,
+        "residuals": residuals,
+        "residuals_omitted": residuals_omitted,
+        "residual_total": int(audit.get("residual_total", 0) or 0),
+        "postconditions": postconditions,
         "changes": changes,
         "warnings": warnings,
         "warnings_omitted": warnings_omitted,

@@ -11,7 +11,7 @@
 - `architecture/02-four-decisions-adversarial-review.md`：对四项已拍板决定的对抗分析：失败剧本、早期信号、缓解办法、跨决定矛盾和术语表。由 Opus 起草，Codex 按表格清洗场景整理。
 - `architecture/03-must-not-happen.md`：Agent 侧 fail-closed 安全不变量、临时数据视图、Plan v0 最小字段和首个 sprint 验收测试。
 - `architecture/04-agent-side-p0-gates.md`：Agent 侧 P0 封口：工具清单、预览后审批、服务端风险与证据、累计影响、内容注入、路径与版本边界。
-- `architecture/05-p0-implementation-status.md`：P0 安全内核、Pi 桥与最薄 CLI 的实现对照、Python 257 passed / 1 skipped、Node 85 项测试证据、已封口出口、残余风险和对外表述边界。读实现前先读这一页。
+- `architecture/05-p0-implementation-status.md`：P0 安全内核、Pi 桥与最薄 CLI 的实现对照、Python 268 passed / 1 skipped、Node 89 项测试证据、已封口出口、残余风险和对外表述边界。读实现前先读这一页。
 - `architecture/06-node-and-runtime-layout.md`：Node 放项目内/用户级/系统级的差别、npm 缓存重定向、Agent 可见范围、未来桌面端打包影响。
 - `architecture/07-repository-and-release-layout.md`：代码仓库/私有数据仓库、`data.lock.json`、四个发布 profile、PyInstaller onedir、CI/PR 拒绝规则。
 - `architecture/08-clarification-requests.md`：结构化澄清请求：`[主动澄清]/[阻塞澄清]/[审批]/[确认]` 四类标签、问题字段、保守回退、`why/risk/note`、JSONL 与 `decisions.md`、防滥用规则。
@@ -21,6 +21,12 @@
 - `architecture/12-data-team-boundary.md`：与数据组的接口边界：谁产出什么、19 个函数的逐条归属、四个实测硬问题（行标识、噪声不可恢复、聚类真值、`?` 的归属），以及可直接发出的请求文本和措辞红线。
 - `architecture/13-plan-and-milestones.md`：P0→P3 的倒排计划、P1a 的 12 条可测验收、陷阱夹具处置表、golden test 的等价定义，以及三周兜底的砍单与结论范围声明。
 - `evaluation/01-oracle-isolation.md`：oracle 隔离 S0–S3、当前机器约束、泄漏面清单、与数据组的最小数据契约和拍板事项。
+- `evaluation/02-a2-runbook.md`：A2 五次运行手册：固定输入、审批口径、报告字段和边界。
+- `evaluation/03-a2-rerun.md`：A2 补跑记录：失败槽位、拼合样本和不能忽略的口径说明。
+- `evaluation/04-shadow-runbook.md`：Shadow 行为观察手册：固定大表、预注册审批口径、pilot 止损线、token 记录和结论边界。
+- `evaluation/05-shadow-remediation.md`：pilot 01 失败证据、根因、列合同/后置条件/残差审计/引擎回填/声明标注等整改，以及下一轮开跑前必须登记的口径；含 P2 报告口径（`decisions` / active / 非缓存 token 闸）、重试分类（`clean` / `recovered` / `dirty` / `infra_failed`）、529 依赖补丁和 `xteristic/claude-sonnet-5-5` 试跑配置。
+- `evaluation/06-course-report-plan.md`：课程项目 M1–M6 实施与最终报告计划；记录各阶段交付、A–D 正式复算（正式 D 采用 d-04）、M6 已确认口径、attempt 1/2 无效后的两处修复，以及 attempt 3 的有效预算截止结果（用户已于 2026-12-15 决定采用为 M6 最终轨迹，不再另开 attempt 4）。
+- `evaluation/07-m6-acceptance-runbook.md`：M6 真模型综合验收的已确认预注册与运行手册：固定输入、DeepSeek 模型与授权、15 分钟活跃上限、`review` 审批与三行追问、本地预检、运行止损、attempt 1/2 无效运行与修复记录、attempt 3 有效预算截止实测（3 次提交落地，已采用为 M6 最终预算截止轨迹）。
 - `data-contract/01-dataset-bundle.md`：给数据组的最小打包规范：public/private 目录、`_rid`、`_split`、噪声日志、oracle 对齐和打包检查清单。
 - `data-contract/data-team-kit/README.md`：可直接交给数据组 Agent 执行的共享仓库手册；附 manifest 模板和独立校验器。
 - `operations/cli.md`：Python 管理 CLI 与 Pi 智能体 CLI、审批流程、回滚、事件日志、威胁模型和常见错误。
